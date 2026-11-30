@@ -208,7 +208,11 @@ fn add_path(builder: &mut tar::Builder<Vec<u8>>, path: &Path, arcname: &str) -> 
         header.set_entry_type(tar::EntryType::Symlink);
         header.set_mode(0o777);
         header.set_size(0);
-        builder.append_link(&mut header, arcname, path)?;
+        // the link's own target, never the path it was read from: the
+        // build host's path means nothing inside the sandbox
+        let target = std::fs::read_link(path)
+            .with_context(|| format!("reading link {}", path.display()))?;
+        builder.append_link(&mut header, arcname, &target)?;
         return Ok(());
     }
     if meta.is_dir() {
@@ -249,19 +253,22 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
 fn tree_size(tree: &Path) -> Result<u64> {
     let mut total = 0;
     for entry in walk(tree)? {
-        if entry.is_file() {
-            total += entry.metadata()?.len();
+        let meta = entry.symlink_metadata()?;
+        if meta.is_file() {
+            total += meta.len();
         }
     }
     Ok(total)
 }
 
+/// Every non-directory under `path`. Links are listed, never followed:
+/// a directory link may point outside the tree or back into it.
 fn walk(path: &Path) -> Result<Vec<PathBuf>> {
     let mut all = Vec::new();
     let mut stack = vec![path.to_path_buf()];
     while let Some(current) = stack.pop() {
         for child in sorted_children(&current)? {
-            if child.is_dir() {
+            if child.symlink_metadata()?.is_dir() {
                 stack.push(child);
             } else {
                 all.push(child);
@@ -320,6 +327,60 @@ mod tests {
         // verify() reads the label, the tree read is the publisher's truth
         let tree_ini = std::fs::read_to_string(tree.join("metadata")).unwrap();
         assert_eq!(report.metadata.as_deref(), Some(tree_ini.as_str()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Links ship with the target they were written with, and the
+    /// installed size counts the tree's own files only: no link is
+    /// followed, whether it dangles, loops or leaves the tree.
+    #[test]
+    fn symlinks_keep_their_targets_and_are_never_followed() {
+        let dir = std::env::temp_dir()
+            .join(format!("orchard-artifact-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tree = dir.join("tree");
+        let lib = tree.join("files/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        std::fs::write(dir.join("outside/big"), [0u8; 4096]).unwrap();
+        std::fs::write(tree.join("metadata"), "[Application]\n").unwrap();
+        std::fs::write(lib.join("libx.so.1.2"), "library").unwrap();
+
+        let long = format!("{}/libx.so", "d".repeat(150));
+        let links = [
+            ("libx.so", "libx.so.1.2"),
+            ("up", "../lib/libx.so.1.2"),
+            ("absolute", "/app/lib/libx.so.1.2"),
+            ("dangling", "missing.so"),
+            ("loop", "."),
+            ("outside", "../../../outside"),
+            ("long", long.as_str()),
+        ];
+        for (name, target) in links {
+            std::os::unix::fs::symlink(target, lib.join(name)).unwrap();
+        }
+
+        let bytes = build_layer_tar(&tree, "com.x", "1.0.0").unwrap();
+        let mut archive = tar::Archive::new(bytes.as_slice());
+        let mut found = std::collections::BTreeMap::new();
+        for entry in archive.entries().unwrap() {
+            let entry = entry.unwrap();
+            if entry.header().entry_type().is_symlink() {
+                found.insert(
+                    entry.path().unwrap().display().to_string(),
+                    entry.link_name().unwrap().unwrap().display().to_string(),
+                );
+            }
+        }
+        let expected = links
+            .iter()
+            .map(|(name, target)| (format!("files/lib/{name}"), target.to_string()))
+            .collect();
+        assert_eq!(found, expected);
+        assert_eq!(
+            tree_size(&tree).unwrap(),
+            ("[Application]\n".len() + "library".len()) as u64
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
