@@ -80,7 +80,9 @@ fn parse_args() -> Result<Args> {
         bail!("--prepare cannot publish assets, upload to a registry, or write repository proofs");
     }
     if args.upload_only && (args.registry.is_none() || args.prove || args.skip_push) {
-        bail!("--upload-only requires --registry and cannot use --skip-push or write a repository proof");
+        bail!(
+            "--upload-only requires --registry and cannot use --skip-push or write a repository proof"
+        );
     }
     if !args.assets.is_empty() && (args.arch.is_some() || args.manifest_url.is_some()) {
         bail!("--asset uses its recorded architecture and URL; build flags cannot override them");
@@ -194,7 +196,10 @@ fn run() -> Result<()> {
             };
             asset.url = Some(push::manifest_url(registry, &digest)?);
             for component in &mut asset.components {
-                component.url = Some(push::blob_url(registry, &format!("sha256:{}", component.sha256))?);
+                component.url = Some(push::blob_url(
+                    registry,
+                    &format!("sha256:{}", component.sha256),
+                )?);
             }
             std::fs::write(path, serde_json::to_vec_pretty(&asset)?)?;
         }
@@ -206,7 +211,10 @@ fn run() -> Result<()> {
         let components = asset.blob_assets()?;
         if !args.skip_relays {
             let report = orchard_core::oci::verify_with_assets(
-                &location, Some(&format!("sha256:{}", asset.sha256)), Some(&components))?;
+                &location,
+                Some(&format!("sha256:{}", asset.sha256)),
+                Some(&components),
+            )?;
             prepared::validate_report(asset, &report)?;
         }
     }
@@ -214,11 +222,19 @@ fn run() -> Result<()> {
         return Ok(());
     }
     // Validate transition locations before loading keys or publishing anything.
-    let legacy_locations = assets.iter().map(|asset| {
-        if args.legacy_oci {
-            Ok(Some(push::legacy_location(asset.url.as_deref().context("manifest needs a URL")?, &asset.sha256)?))
-        } else { Ok(None) }
-    }).collect::<Result<Vec<_>>>()?;
+    let legacy_locations = assets
+        .iter()
+        .map(|asset| {
+            if args.legacy_oci {
+                Ok(Some(push::legacy_location(
+                    asset.url.as_deref().context("manifest needs a URL")?,
+                    &asset.sha256,
+                )?))
+            } else {
+                Ok(None)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
     // Preparation and upload-only return before loading a signing identity.
     let keys = match args.nsec.or_else(|| std::env::var("ORCHARD_NSEC").ok()) {
         Some(raw) => Keys::parse(raw.trim())?,
@@ -237,15 +253,37 @@ fn run() -> Result<()> {
     let mut signed = Vec::new();
     for (asset, legacy) in assets.iter().zip(&legacy_locations) {
         let components = std::iter::once((
-            &asset.sha256, &asset.mime, asset.size, &asset.filename, &asset.url,
-        )).chain(asset.components.iter().map(|c| (&c.sha256, &c.mime, c.size, &c.filename, &c.url)));
+            &asset.sha256,
+            &asset.mime,
+            asset.size,
+            &asset.filename,
+            &asset.url,
+        ))
+        .chain(
+            asset
+                .components
+                .iter()
+                .map(|c| (&c.sha256, &c.mime, c.size, &c.filename, &c.url)),
+        );
         for (hash, mime, size, filename, url) in components {
-            signed.push(events::sign_asset_with_legacy_location(&keys, &Asset {
-                app_id: app_id.clone(), version: version.clone(),
-                platform: asset.platform.clone(), digest: hash.clone(),
-                url: url.clone().context("component needs a public URL")?,
-                size, filename: filename.clone(), mime: mime.clone(),
-            }, if mime == orchard_core::oci_asset::MIME { legacy.as_deref() } else { None })?);
+            signed.push(events::sign_asset_with_legacy_location(
+                &keys,
+                &Asset {
+                    app_id: app_id.clone(),
+                    version: version.clone(),
+                    platform: asset.platform.clone(),
+                    digest: hash.clone(),
+                    url: url.clone().context("component needs a public URL")?,
+                    size,
+                    filename: filename.clone(),
+                    mime: mime.clone(),
+                },
+                if mime == orchard_core::oci_asset::MIME {
+                    legacy.as_deref()
+                } else {
+                    None
+                },
+            )?);
         }
     }
     signed.push(events::sign_release(

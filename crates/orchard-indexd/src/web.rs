@@ -118,7 +118,11 @@ fn page(title: &str, body: &str, og: &[(&str, &str)]) -> String {
 /// centuries away from any real publish date). Pure: the caller supplies
 /// now, so the tests stay deterministic.
 pub fn time_ago(unix: i64, now: i64) -> String {
-    let seconds = if unix > 100_000_000_000 { unix / 1000 } else { unix };
+    let seconds = if unix > 100_000_000_000 {
+        unix / 1000
+    } else {
+        unix
+    };
     let elapsed = (now - seconds).max(0);
     let (n, unit) = match elapsed {
         0..=59 => (elapsed, "second"),
@@ -141,11 +145,11 @@ pub fn time_ago(unix: i64, now: i64) -> String {
 /// another publisher: the trust-relevant fact a browser can show.
 fn publisher_html(publisher: &Publisher, successor_to: Option<&str>) -> String {
     let identity = match &publisher.nip05 {
-        Some(nip05) => format!("{} <span class=\"muted\">(NIP-05 verified)</span>", escape(nip05)),
-        None => format!(
-            "<code>{}</code>",
-            escape(&short_key(&publisher.pubkey))
+        Some(nip05) => format!(
+            "{} <span class=\"muted\">(NIP-05 verified)</span>",
+            escape(nip05)
         ),
+        None => format!("<code>{}</code>", escape(&short_key(&publisher.pubkey))),
     };
     let migration = match successor_to {
         Some(prev) => format!(
@@ -243,9 +247,7 @@ pub fn list_page(apps: &[CatalogApp], sort: Sort, page_number: usize) -> String 
     }
     match sort {
         Sort::Updated => newest.sort_by(|a, b| b.published_at.cmp(&a.published_at)),
-        Sort::Name => {
-            newest.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        }
+        Sort::Name => newest.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
     }
     let total_pages = (newest.len() / PER_PAGE)
         + usize::from(newest.len() % PER_PAGE > 0)
@@ -284,10 +286,7 @@ pub fn list_page(apps: &[CatalogApp], sort: Sort, page_number: usize) -> String 
             .collect()
     };
     // prev/next preserve the sort; disabled ends render as plain text
-    let (prev, next) = (
-        current > 1,
-        current < total_pages,
-    );
+    let (prev, next) = (current > 1, current < total_pages);
     let nav: String = if total_pages <= 1 {
         String::new()
     } else {
@@ -364,12 +363,7 @@ pub fn detail_page(
     } else {
         base.to_string()
     };
-    let description = app
-        .description
-        .as_deref()
-        .unwrap_or("")
-        .trim()
-        .to_string();
+    let description = app.description.as_deref().unwrap_or("").trim().to_string();
     // The identity header and the screenshots: publisher-nominated URLs,
     // escaped like every other field. Screenshots load lazily so a
     // detail page with five of them does not drag the first paint.
@@ -414,14 +408,22 @@ pub fn detail_page(
             format!(
                 "{} {}",
                 reviews.len(),
-                if reviews.len() == 1 { "review" } else { "reviews" }
+                if reviews.len() == 1 {
+                    "review"
+                } else {
+                    "reviews"
+                }
             )
         } else {
             let average = rated.iter().sum::<f32>() / rated.len() as f32;
             format!(
                 "{} {} &middot; average {average:.1} / 5",
                 reviews.len(),
-                if reviews.len() == 1 { "review" } else { "reviews" }
+                if reviews.len() == 1 {
+                    "review"
+                } else {
+                    "reviews"
+                }
             )
         };
         // The newest few render in full; the page stays bounded however
@@ -481,7 +483,10 @@ pub fn detail_page(
     let platforms = if app.platforms.is_empty() {
         String::new()
     } else {
-        format!("<dt>Platforms</dt><dd>{}</dd>", escape(&app.platforms.join(", ")))
+        format!(
+            "<dt>Platforms</dt><dd>{}</dd>",
+            escape(&app.platforms.join(", "))
+        )
     };
     let versions: String = if others.is_empty() {
         String::new()
@@ -658,7 +663,11 @@ mod tests {
     fn list_page_says_the_catalog_is_an_oci_subset() {
         // bundle-only .flatpak apps never appear through a remote
         // (DESIGN.md): the store page says so up front
-        let page = list_page(&[sample_app("com.example.X", "1.0.0", 100)], Sort::Updated, 1);
+        let page = list_page(
+            &[sample_app("com.example.X", "1.0.0", 100)],
+            Sort::Updated,
+            1,
+        );
         assert!(page.contains("OCI-image artifacts only"));
         assert!(page.contains("bundle-only"));
     }
@@ -846,7 +855,9 @@ mod tests {
             successor_to: None,
         };
         let page = detail_page("https://index.example.com", &app, &[], &[]);
-        assert!(page.contains("flatpak remote-add --if-not-exists --user orchard oci+https://index.example.com"));
+        assert!(page.contains(
+            "flatpak remote-add --if-not-exists --user orchard oci+https://index.example.com"
+        ));
         assert!(page.contains("flatpak install --user orchard com.example.X"));
         assert!(page.contains("sha256:dead"));
         assert!(page.contains("you@example.com"));

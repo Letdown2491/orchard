@@ -71,8 +71,7 @@ pub fn appstream_paths(remote: &str, arch: &str) -> Vec<PathBuf> {
 /// Parse an appstream.xml.gz file. `icons_root` is the `active/icons`
 /// directory that `type="cached"` icon names resolve against.
 pub fn load(path: &Path, icons_root: &Path) -> Result<Vec<AppstreamApp>> {
-    let file =
-        std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let gz = flate2::read::GzDecoder::new(file);
     let mut reader = quick_xml::Reader::from_reader(BufReader::new(gz));
     // trim_text stays off: quick-xml splits text around general entity
@@ -154,20 +153,17 @@ pub fn load(path: &Path, icons_root: &Path) -> Result<Vec<AppstreamApp>> {
                                     consumed = true;
                                 }
                                 b"name" => {
-                                    c.name =
-                                        first_leaf(&mut reader, &mut buf, e, c.name.take())?;
+                                    c.name = first_leaf(&mut reader, &mut buf, e, c.name.take())?;
                                     consumed = true;
                                 }
                                 b"summary" => {
-                                    c.summary = first_leaf(
-                                        &mut reader, &mut buf, e, c.summary.take(),
-                                    )?;
+                                    c.summary =
+                                        first_leaf(&mut reader, &mut buf, e, c.summary.take())?;
                                     consumed = true;
                                 }
                                 b"project_license" => {
-                                    c.license = first_leaf(
-                                        &mut reader, &mut buf, e, c.license.take(),
-                                    )?;
+                                    c.license =
+                                        first_leaf(&mut reader, &mut buf, e, c.license.take())?;
                                     consumed = true;
                                 }
                                 b"release" => {
@@ -179,28 +175,23 @@ pub fn load(path: &Path, icons_root: &Path) -> Result<Vec<AppstreamApp>> {
                                     consumed = true;
                                 }
                                 b"category" => {
-                                    if let Some(cat) =
-                                        leaf_text(&mut reader, &mut buf, e)?
-                                    {
+                                    if let Some(cat) = leaf_text(&mut reader, &mut buf, e)? {
                                         c.categories.push(cat);
                                     }
                                     consumed = true;
                                 }
                                 b"developer_name" if depth == comp_depth + 1 => {
-                                    c.developer_name = leaf_text(
-                                        &mut reader, &mut buf, e,
-                                    )?
-                                    .map(String::into_boxed_str);
+                                    c.developer_name = leaf_text(&mut reader, &mut buf, e)?
+                                        .map(String::into_boxed_str);
                                     consumed = true;
                                 }
                                 b"developer" if depth == comp_depth + 1 => {
                                     // the newer spec shape: the display
                                     // name rides a child <name> element
                                     if c.developer_name.is_none() {
-                                        c.developer_name = first_child_leaf(
-                                            &mut reader, &mut buf, b"name",
-                                        )?
-                                        .map(String::into_boxed_str);
+                                        c.developer_name =
+                                            first_child_leaf(&mut reader, &mut buf, b"name")?
+                                                .map(String::into_boxed_str);
                                     } else {
                                         consume_element(&mut reader, &mut buf)?;
                                     }
@@ -211,9 +202,8 @@ pub fn load(path: &Path, icons_root: &Path) -> Result<Vec<AppstreamApp>> {
                                     // count; anything nested is noise
                                     let kind = attr_value(e, b"type")?.unwrap_or_default();
                                     if kind == "homepage" && c.homepage.is_none() {
-                                        c.homepage =
-                                            leaf_text(&mut reader, &mut buf, e)?
-                                                .map(String::into_boxed_str);
+                                        c.homepage = leaf_text(&mut reader, &mut buf, e)?
+                                            .map(String::into_boxed_str);
                                     } else {
                                         consume_element(&mut reader, &mut buf)?;
                                     }
@@ -224,9 +214,7 @@ pub fn load(path: &Path, icons_root: &Path) -> Result<Vec<AppstreamApp>> {
                                     consumed = true;
                                 }
                                 b"image" if screenshots_depth > 0 => {
-                                    read_screenshot_image(
-                                        &mut reader, &mut buf, e, c,
-                                    )?;
+                                    read_screenshot_image(&mut reader, &mut buf, e, c)?;
                                     consumed = true;
                                 }
                                 b"screenshots" => {
@@ -366,13 +354,18 @@ fn consume_element(
 fn resolve_ref(r: &quick_xml::events::BytesRef<'_>) -> String {
     let name = String::from_utf8_lossy(r.as_ref());
     if let Some(digits) = name.strip_prefix('#') {
-        let code = if let Some(hex) = digits.strip_prefix('x').or_else(|| digits.strip_prefix('X'))
+        let code = if let Some(hex) = digits
+            .strip_prefix('x')
+            .or_else(|| digits.strip_prefix('X'))
         {
             u32::from_str_radix(hex, 16).ok()
         } else {
             digits.parse::<u32>().ok()
         };
-        return code.and_then(char::from_u32).map(String::from).unwrap_or_default();
+        return code
+            .and_then(char::from_u32)
+            .map(String::from)
+            .unwrap_or_default();
     }
     quick_xml::escape::resolve_predefined_entity(&name)
         .unwrap_or_default()
@@ -633,12 +626,7 @@ impl Component {
     /// that has actually happened, since upstreams pre-list
     /// future-dated entries that would otherwise read as "updated
     /// <future date>".
-    fn add_release(
-        &mut self,
-        version: Option<Box<str>>,
-        date: Option<Box<str>>,
-        today: &str,
-    ) {
+    fn add_release(&mut self, version: Option<Box<str>>, date: Option<Box<str>>, today: &str) {
         if self.version.is_none() {
             self.version = version;
         }
@@ -673,26 +661,29 @@ impl Component {
             self.description = self.description_fallback.take();
         }
         let developer = self.developer_name.take().map(String::from);
-        let icon_path = self
-            .cached_icon_name
-            .take()
-            .and_then(|basename| {
-                // Flatpak stores cached icons under size directories; the
-                // 64-wide slot covers small sizes, 128 the rest.
-                ["64x64", "128x128"]
-                    .iter()
-                    .map(|size| icons_root.join(size).join(&basename))
-                    .find(|candidate| candidate.exists())
-            });
+        let icon_path = self.cached_icon_name.take().and_then(|basename| {
+            // Flatpak stores cached icons under size directories; the
+            // 64-wide slot covers small sizes, 128 the rest.
+            ["64x64", "128x128"]
+                .iter()
+                .map(|size| icons_root.join(size).join(&basename))
+                .find(|candidate| candidate.exists())
+        });
         // Screenshots: source images in file order first, then thumbnails
         // widest first, deduplicated.
         let raw = std::mem::take(&mut self.screenshots);
         let mut seen = std::collections::HashSet::new();
         let mut screenshots: Vec<String> = Vec::new();
-        let mut thumbnails: Vec<&ScreenshotImage> =
-            raw.iter().filter(|img| img.kind.as_ref() != "source").collect();
+        let mut thumbnails: Vec<&ScreenshotImage> = raw
+            .iter()
+            .filter(|img| img.kind.as_ref() != "source")
+            .collect();
         thumbnails.sort_by_key(|img| std::cmp::Reverse(img.width));
-        for img in raw.iter().filter(|img| img.kind.as_ref() == "source").chain(thumbnails) {
+        for img in raw
+            .iter()
+            .filter(|img| img.kind.as_ref() == "source")
+            .chain(thumbnails)
+        {
             if seen.insert(img.url.clone()) && screenshots.len() < 6 {
                 screenshots.push(img.url.clone());
             }
@@ -724,23 +715,23 @@ pub fn canonical_category(raw: &str) -> Option<&'static str> {
         "Game" | "ArcadeGame" | "Adventure" | "BlocksGame" | "BoardGame" | "CardGame"
         | "Emulator" | "KidsGame" | "LogicGame" | "RolePlaying" | "ShooterGame"
         | "SimulationGame" | "SportsGame" | "StrategyGame" | "Sports" => "Games",
-        "AudioVideo" | "Audio" | "Video" | "Music" | "Player" | "Midi" | "Mixer"
-        | "Recorder" | "DiscBurning" | "Tuner" => "Audio & Video",
-        "Development" | "IDE" | "Debugger" | "GUIDesigner" | "Profiling"
-        | "RevisionControl" | "Translation" | "WebDevelopment" => "Development",
+        "AudioVideo" | "Audio" | "Video" | "Music" | "Player" | "Midi" | "Mixer" | "Recorder"
+        | "DiscBurning" | "Tuner" => "Audio & Video",
+        "Development" | "IDE" | "Debugger" | "GUIDesigner" | "Profiling" | "RevisionControl"
+        | "Translation" | "WebDevelopment" => "Development",
         "Network" | "Chat" | "Email" | "FileTransfer" | "HamRadio" | "InstantMessaging"
         | "IRCClient" | "Monitor" | "News" | "P2P" | "RemoteAccess" | "Telephony"
         | "VideoConference" | "WebBrowser" => "Network",
         "Office" | "Calendar" | "ContactManagement" | "Chart" | "Finance" | "FlowChart"
-        | "Notebook" | "Presentation" | "ProjectManagement" | "Publishing"
-        | "Spreadsheet" | "WordProcessor" => "Office",
+        | "Notebook" | "Presentation" | "ProjectManagement" | "Publishing" | "Spreadsheet"
+        | "WordProcessor" => "Office",
         "Graphics" | "2DGraphics" | "3DGraphics" | "VectorGraphics" | "RasterGraphics"
         | "Scanning" | "Photography" | "Art" => "Graphics",
         "Science" | "Astronomy" | "Biology" | "Chemistry" | "Geology" | "Math"
         | "NumericalAnalysis" | "Physics" | "Robotics" => "Science",
         "Education" | "Languages" | "Literature" | "ArtificialIntelligence" => "Education",
-        "System" | "Core" | "Electric" | "Emergency" | "HardwareSettings"
-        | "PackageManager" | "Settings" | "TerminalEmulator" => "System",
+        "System" | "Core" | "Electric" | "Emergency" | "HardwareSettings" | "PackageManager"
+        | "Settings" | "TerminalEmulator" => "System",
         "Utility" | "Accessibility" | "Archiving" | "Calculator" | "Clock" | "Compression"
         | "Security" | "TextEditor" | "Dictionary" | "Viewer" => "Utilities",
         _ => return None,
@@ -927,11 +918,11 @@ mod tests {
         // spacing around split fragments must survive.
         let quoted = &apps[2];
         assert_eq!(quoted.id, "com.example.Quoted");
+        assert_eq!(quoted.summary, "\"Five in a row\" board & puzzle game");
         assert_eq!(
-            quoted.summary,
-            "\"Five in a row\" board & puzzle game"
+            quoted.description.as_deref(),
+            Some("It's a game with & symbols")
         );
-        assert_eq!(quoted.description.as_deref(), Some("It's a game with & symbols"));
         // A unix timestamp release date renders as a civil date.
         assert_eq!(quoted.version.as_deref(), Some("0.9.0"));
         assert_eq!(quoted.release_date.as_deref(), Some("2023-11-14"));
@@ -942,7 +933,9 @@ mod tests {
         // Lutris-style appstream: one <description> element per
         // language, the untranslated one not first. The app's own
         // wording wins over whatever translation comes first.
-        let apps = parse_doc("multi-lang", r#"<?xml version="1.0" encoding="UTF-8"?>
+        let apps = parse_doc(
+            "multi-lang",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <components version="0.8" origin="test">
   <component type="desktop-application">
     <id>com.example.Multi</id>
@@ -952,16 +945,22 @@ mod tests {
     <description xml:lang="de">Beschreibung auf Deutsch</description>
     <description><p>The real description.</p></description>
   </component>
-</components>"#);
+</components>"#,
+        );
         assert_eq!(apps.len(), 1);
-        assert_eq!(apps[0].description.as_deref(), Some("The real description."));
+        assert_eq!(
+            apps[0].description.as_deref(),
+            Some("The real description.")
+        );
     }
 
     #[test]
     fn description_falls_back_to_first_language() {
         // No default description element at all: better to show a
         // translation than nothing.
-        let apps = parse_doc("translated-only", r#"<?xml version="1.0" encoding="UTF-8"?>
+        let apps = parse_doc(
+            "translated-only",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <components version="0.8" origin="test">
   <component type="desktop-application">
     <id>com.example.Translated</id>
@@ -970,7 +969,8 @@ mod tests {
     <description xml:lang="ar">وصف بالعربية</description>
     <description xml:lang="de">Beschreibung auf Deutsch</description>
   </component>
-</components>"#);
+</components>"#,
+        );
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].description.as_deref(), Some("وصف بالعربية"));
     }
@@ -979,7 +979,9 @@ mod tests {
     fn junk_components_are_skipped() {
         // Addons, runtimes, and generic plumbing (BaseApps) are not
         // things a person installs from a store.
-        let apps = parse_doc("junk", r#"<?xml version="1.0" encoding="UTF-8"?>
+        let apps = parse_doc(
+            "junk",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <components version="0.8" origin="test">
   <component type="generic">
     <id>io.qt.qtwebkit.BaseApp</id>
@@ -996,7 +998,8 @@ mod tests {
     <name>Real App</name>
     <summary>Does things</summary>
   </component>
-</components>"#);
+</components>"#,
+        );
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].id, "com.example.Real");
     }
@@ -1005,7 +1008,9 @@ mod tests {
     fn future_dated_releases_are_demoted() {
         // Upstreams pre-list future-dated releases; the newest release
         // that has actually happened is the honest "updated" date.
-        let apps = parse_doc("future-release", r#"<?xml version="1.0" encoding="UTF-8"?>
+        let apps = parse_doc(
+            "future-release",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <components version="0.8" origin="test">
   <component type="desktop-application">
     <id>com.example.Future</id>
@@ -1016,7 +1021,8 @@ mod tests {
       <release version="1.9" date="2026-08-01"/>
     </releases>
   </component>
-</components>"#);
+</components>"#,
+        );
         assert_eq!(apps.len(), 1);
         // the version stays from the first-listed release; the date
         // comes from the newest one that is not in the future
@@ -1030,7 +1036,9 @@ mod tests {
         // claim (the client shows it as "dated", not "updated") but
         // the client ranks such an app as undated; there is no past
         // release for the parser to demote to
-        let apps = parse_doc("future-only", r#"<?xml version="1.0" encoding="UTF-8"?>
+        let apps = parse_doc(
+            "future-only",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <components version="0.8" origin="test">
   <component type="desktop-application">
     <id>com.example.Prelist</id>
@@ -1040,7 +1048,8 @@ mod tests {
       <release version="2.0" date="2099-01-01"/>
     </releases>
   </component>
-</components>"#);
+</components>"#,
+        );
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].version.as_deref(), Some("2.0"));
         assert_eq!(apps[0].release_date.as_deref(), Some("2099-01-01"));

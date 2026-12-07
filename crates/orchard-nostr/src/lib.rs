@@ -301,7 +301,12 @@ impl Feed {
         // restore the stretch's start so the staleness bound and the
         // quiet gap keep measuring the same dirty period
         self.dirty_since
-            .compare_exchange(0, unix_millis(), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed)
+            .compare_exchange(
+                0,
+                unix_millis(),
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+            )
             .ok();
     }
 
@@ -326,11 +331,7 @@ impl Feed {
         [
             self.listings.values().map(|l| l.created_at).max(),
             self.migrations.values().map(|m| m.created_at).max(),
-            self.releases
-                .values()
-                .flatten()
-                .map(|r| r.created_at)
-                .max(),
+            self.releases.values().flatten().map(|r| r.created_at).max(),
             self.assets.values().map(|a| a.created_at).max(),
         ]
         .into_iter()
@@ -372,9 +373,8 @@ impl Feed {
         let listed: std::collections::HashSet<(String, String)> =
             self.listings.keys().cloned().collect();
         for (app_id, releases) in self.releases.iter_mut() {
-            releases.retain(|release| {
-                listed.contains(&(app_id.clone(), release.publisher.clone()))
-            });
+            releases
+                .retain(|release| listed.contains(&(app_id.clone(), release.publisher.clone())));
             // stored newest-first; the tail is the newest
             releases.truncate(VERSION_TAIL);
         }
@@ -508,8 +508,12 @@ impl Feed {
                 screenshots: parts.tag_values("screenshot"),
                 platforms,
                 repository: parts.tag("repository"),
-                homepage: parts.tag("url").or_else(|| parts.tag_values("h").into_iter()
-                    .find(|value| value.starts_with("https://") || value.starts_with("http://"))),
+                homepage: parts.tag("url").or_else(|| {
+                    parts
+                        .tag_values("h")
+                        .into_iter()
+                        .find(|value| value.starts_with("https://") || value.starts_with("http://"))
+                }),
                 event,
             },
         );
@@ -580,7 +584,11 @@ impl Feed {
         // must not leave superseded assets selectable from the old event.
         if let Some(index) = releases.iter().position(|old| {
             old.event.pubkey == event.pubkey
-                && Parts::parse(&old.event).ok().and_then(|p| p.tag("d")).as_deref() == Some(d.as_str())
+                && Parts::parse(&old.event)
+                    .ok()
+                    .and_then(|p| p.tag("d"))
+                    .as_deref()
+                    == Some(d.as_str())
         }) {
             let old = &releases[index];
             if old.created_at > parts.created_at
@@ -617,17 +625,34 @@ impl Feed {
         if !digest_agrees(digest.as_deref(), location.as_deref()) {
             return Ok(false);
         }
-        let blob = if parts.tag_values("T").iter().any(|t| t == orchard_core::oci_asset::PACKAGE) {
-            let (Some(hash), Some(url), Some(mime), Some(size)) =
-                (parts.tag("x"), location.clone(), parts.tag("m"), parts.tag("size").and_then(|s| s.parse().ok())) else {
-                    return Ok(false);
-                };
-            if hash.len() != 64 || orchard_core::oci_asset::hash_hex(&hash).is_err()
-                || !(url.starts_with("https://") || url.starts_with("http://")) {
+        let blob = if parts
+            .tag_values("T")
+            .iter()
+            .any(|t| t == orchard_core::oci_asset::PACKAGE)
+        {
+            let (Some(hash), Some(url), Some(mime), Some(size)) = (
+                parts.tag("x"),
+                location.clone(),
+                parts.tag("m"),
+                parts.tag("size").and_then(|s| s.parse().ok()),
+            ) else {
+                return Ok(false);
+            };
+            if hash.len() != 64
+                || orchard_core::oci_asset::hash_hex(&hash).is_err()
+                || !(url.starts_with("https://") || url.starts_with("http://"))
+            {
                 return Ok(false);
             }
-            Some(orchard_core::oci_asset::BlobAsset { sha256: hash, url, mime, size })
-        } else { None };
+            Some(orchard_core::oci_asset::BlobAsset {
+                sha256: hash,
+                url,
+                mime,
+                size,
+            })
+        } else {
+            None
+        };
         if self.assets.contains_key(&parts.id) {
             return Ok(false);
         }
@@ -719,21 +744,22 @@ impl Feed {
             .map(|((pubkey, app_id), review)| orchard_core::Review {
                 app_id: app_id.clone(),
                 pubkey: pubkey.clone(),
-                name: self
-                    .profiles
-                    .get(pubkey)
-                    .and_then(|p| {
-                        let event: serde_json::Value =
-                            serde_json::from_str(&p.event.content).unwrap_or_default();
-                        event["name"].as_str().map(str::to_string)
-                    }),
+                name: self.profiles.get(pubkey).and_then(|p| {
+                    let event: serde_json::Value =
+                        serde_json::from_str(&p.event.content).unwrap_or_default();
+                    event["name"].as_str().map(str::to_string)
+                }),
                 nip05: self.profiles.get(pubkey).and_then(|p| p.nip05.clone()),
                 rating: review.rating,
                 content: review.event.content.clone(),
                 created_at: review.created_at as i64,
             })
             .collect();
-        reviews.sort_by(|a, b| a.app_id.cmp(&b.app_id).then(b.created_at.cmp(&a.created_at)));
+        reviews.sort_by(|a, b| {
+            a.app_id
+                .cmp(&b.app_id)
+                .then(b.created_at.cmp(&a.created_at))
+        });
         // first_seen rides along, filtered to the keys that actually
         // review: the catalog's authors are not the client's business
         let mut first_seen: BTreeMap<String, u64> = BTreeMap::new();
@@ -816,7 +842,9 @@ impl Feed {
                 releases: &'a [Release],
                 author: &'a str,
             ) -> impl Iterator<Item = &'a Release> + 'a {
-                releases.iter().filter(move |release| release.publisher == author)
+                releases
+                    .iter()
+                    .filter(move |release| release.publisher == author)
             }
             // channels are flatpak branches: None, `stable`, and
             // `main` all mean the stable branch; anything else names
@@ -835,9 +863,7 @@ impl Feed {
             let mut picks: Vec<(String, &Release, Option<&Asset>)> = Vec::new();
             let releases = self.releases.get(app_id);
             if let Some(releases) = releases {
-                let mut branches: Vec<String> = authored(releases, author)
-                    .map(branch_of)
-                    .collect();
+                let mut branches: Vec<String> = authored(releases, author).map(branch_of).collect();
                 branches.sort();
                 branches.dedup();
                 for branch in branches {
@@ -852,7 +878,9 @@ impl Feed {
                         })
                         .find_map(|release| Some((release, Some(installable(release)?))));
                     let pick = machine.or_else(|| {
-                        authored(releases, author).filter(|release| in_branch(release)).find(|release| {
+                        authored(releases, author)
+                            .filter(|release| in_branch(release))
+                            .find(|release| {
                                 release
                                     .asset_refs
                                     .iter()
@@ -911,7 +939,10 @@ impl Feed {
             // publisher/platform, minus the flatpak blob itself
             let components = |release: &Release, present: bool| {
                 present.then(|| {
-                    release.asset_refs.iter().filter_map(|id| self.assets.get(id))
+                    release
+                        .asset_refs
+                        .iter()
+                        .filter_map(|id| self.assets.get(id))
                         .filter(|a| a.event.pubkey.to_string() == *author)
                         .filter(|a| a.platforms.iter().any(|p| p == platform))
                         .filter_map(|a| a.blob.clone())
@@ -928,9 +959,7 @@ impl Feed {
                     channel: branch.clone(),
                     version: asset.map_or(String::new(), |_| release.version.clone()),
                     digest: asset.and_then(|a| a.digest.clone()),
-                    location: asset
-                        .and_then(|a| a.location.clone())
-                        .unwrap_or_default(),
+                    location: asset.and_then(|a| a.location.clone()).unwrap_or_default(),
                     oci_assets: asset
                         .filter(|a| a.blob.is_some())
                         .map(|_| components(release, true).unwrap_or_default()),
@@ -968,8 +997,7 @@ impl Feed {
                 metadata: None,
                 repository: listing.repository.clone(),
                 homepage: listing.homepage.clone(),
-                notes: (!release.event.content.is_empty())
-                    .then(|| release.event.content.clone()),
+                notes: (!release.event.content.is_empty()).then(|| release.event.content.clone()),
                 published_at,
                 // the newest statement naming this publisher as
                 // successor, if any: the row's handover is authorized
@@ -992,7 +1020,11 @@ impl Feed {
     /// tampered cache is harmless.
     pub fn event_jsons(&self) -> Vec<String> {
         let mut events: Vec<(u64, String)> = Vec::new();
-        events.extend(self.listings.values().map(|l| (l.created_at, l.event.as_json())));
+        events.extend(
+            self.listings
+                .values()
+                .map(|l| (l.created_at, l.event.as_json())),
+        );
         events.extend(
             self.migrations
                 .values()
@@ -1004,7 +1036,11 @@ impl Feed {
                 .flatten()
                 .map(|r| (r.created_at, r.event.as_json())),
         );
-        events.extend(self.assets.values().map(|a| (a.created_at, a.event.as_json())));
+        events.extend(
+            self.assets
+                .values()
+                .map(|a| (a.created_at, a.event.as_json())),
+        );
         events.extend(
             self.reviews
                 .values()
@@ -1092,9 +1128,10 @@ mod tests {
     /// Sign one event; the builder + finalize path is the canonical
     /// construction (id + sig computed by the crate).
     fn signed(keys: &Keys, kind: u32, content: &str, tags: Vec<(&str, &str)>) -> Event {
-        let builder = EventBuilder::new(Kind::Custom(kind as u16), content).tags(tags.into_iter().map(
-            |(name, value)| Tag::custom(name, [value]),
-        ));
+        let builder = EventBuilder::new(Kind::Custom(kind as u16), content).tags(
+            tags.into_iter()
+                .map(|(name, value)| Tag::custom(name, [value])),
+        );
         builder.finalize(keys).unwrap()
     }
 
@@ -1105,26 +1142,46 @@ mod tests {
     fn homepage_prefers_url_and_accepts_legacy_http_h() {
         let keys = demo_keys();
         for (tags, expected) in [
-            (vec![("h", "https://legacy.example")], Some("https://legacy.example")),
+            (
+                vec![("h", "https://legacy.example")],
+                Some("https://legacy.example"),
+            ),
             (vec![("h", DIGEST)], None),
-            (vec![("h", "https://legacy.example"), ("url", "https://current.example")], Some("https://current.example")),
+            (
+                vec![
+                    ("h", "https://legacy.example"),
+                    ("url", "https://current.example"),
+                ],
+                Some("https://current.example"),
+            ),
         ] {
             let mut tags = tags;
             tags.push(("d", "com.example.Home"));
             let event = signed(&keys, KIND_APP, "", tags);
             let mut feed = Feed::new();
             assert!(feed.absorb(event).unwrap());
-            assert_eq!(feed.listings.values().next().unwrap().homepage.as_deref(), expected);
+            assert_eq!(
+                feed.listings.values().next().unwrap().homepage.as_deref(),
+                expected
+            );
         }
     }
 
     #[test]
     fn edited_release_replaces_its_authoritative_asset_list() {
         let keys = demo_keys();
-        let make = |time, id: &str| EventBuilder::new(Kind::Custom(KIND_RELEASE as u16), "")
-            .tags([Tag::custom("d", ["com.example.App@1"]), Tag::custom("i", ["com.example.App"]),
-                Tag::custom("version", ["1"]), Tag::custom("e", [id])])
-            .custom_created_at(Timestamp::from_secs(time)).finalize(&keys).unwrap();
+        let make = |time, id: &str| {
+            EventBuilder::new(Kind::Custom(KIND_RELEASE as u16), "")
+                .tags([
+                    Tag::custom("d", ["com.example.App@1"]),
+                    Tag::custom("i", ["com.example.App"]),
+                    Tag::custom("version", ["1"]),
+                    Tag::custom("e", [id]),
+                ])
+                .custom_created_at(Timestamp::from_secs(time))
+                .finalize(&keys)
+                .unwrap()
+        };
         let old = make(10, &"a".repeat(64));
         let new = make(20, &"b".repeat(64));
         let mut feed = Feed::new();
@@ -1140,42 +1197,140 @@ mod tests {
     #[test]
     fn standard_release_selects_flatpak_manifest_among_other_formats() {
         let keys = demo_keys();
-        let listing = signed(&keys, KIND_APP, "", vec![("d", "com.example.App"), ("name", "App"), ("f", "linux-x86_64"), ("f", "linux-aarch64")]);
-        let deb = signed(&keys, KIND_ASSET, "", vec![("i", "com.example.App"), ("version", "1"), ("f", "linux-x86_64"), ("m", "application/vnd.debian.binary-package"), ("x", DIGEST), ("url", "https://example.com/app.deb")]);
-        let container = signed(&keys, KIND_ASSET, "", vec![
-            ("i", "com.example.App"), ("version", "1"), ("f", "linux-x86_64"),
-            ("m", "application/vnd.oci.image.manifest.v1+json"), ("T", "oci"), ("t", "flatpak-oci"),
-            ("x", DIGEST), ("url", "https://example.com/container.json")]);
-        let make_manifest = |platform, url| signed(&keys, KIND_ASSET, "", vec![
-            ("i", "com.example.App"), ("version", "1"), ("f", platform),
-            ("m", "application/vnd.oci.image.manifest.v1+json"), ("T", "flatpak-oci"), ("size", "123"), ("x", DIGEST), ("url", url)]);
+        let listing = signed(
+            &keys,
+            KIND_APP,
+            "",
+            vec![
+                ("d", "com.example.App"),
+                ("name", "App"),
+                ("f", "linux-x86_64"),
+                ("f", "linux-aarch64"),
+            ],
+        );
+        let deb = signed(
+            &keys,
+            KIND_ASSET,
+            "",
+            vec![
+                ("i", "com.example.App"),
+                ("version", "1"),
+                ("f", "linux-x86_64"),
+                ("m", "application/vnd.debian.binary-package"),
+                ("x", DIGEST),
+                ("url", "https://example.com/app.deb"),
+            ],
+        );
+        let container = signed(
+            &keys,
+            KIND_ASSET,
+            "",
+            vec![
+                ("i", "com.example.App"),
+                ("version", "1"),
+                ("f", "linux-x86_64"),
+                ("m", "application/vnd.oci.image.manifest.v1+json"),
+                ("T", "oci"),
+                ("t", "flatpak-oci"),
+                ("x", DIGEST),
+                ("url", "https://example.com/container.json"),
+            ],
+        );
+        let make_manifest = |platform, url| {
+            signed(
+                &keys,
+                KIND_ASSET,
+                "",
+                vec![
+                    ("i", "com.example.App"),
+                    ("version", "1"),
+                    ("f", platform),
+                    ("m", "application/vnd.oci.image.manifest.v1+json"),
+                    ("T", "flatpak-oci"),
+                    ("size", "123"),
+                    ("x", DIGEST),
+                    ("url", url),
+                ],
+            )
+        };
         let x86 = make_manifest("linux-x86_64", "https://example.com/x86.json");
         let arm = make_manifest("linux-aarch64", "https://example.com/arm.json");
-        let config = signed(&keys, KIND_ASSET, "", vec![("i", "com.example.App"),
-            ("f", "linux-x86_64"), ("T", "flatpak-oci"), ("x", &"b".repeat(64)),
-            ("size", "42"), ("m", "application/vnd.oci.image.config.v1+json"), ("url", "https://elsewhere.example/config")]);
-        let foreign = signed(&Keys::generate(), KIND_ASSET, "", vec![("f", "linux-x86_64"),
-            ("T", "flatpak-oci"), ("x", &"c".repeat(64)), ("size", "42"),
-            ("m", "application/vnd.oci.image.config.v1+json"), ("url", "https://untrusted.example/config")]);
-        let release = signed(&keys, KIND_RELEASE, "", vec![
-            ("d", "com.example.App@1"), ("i", "com.example.App"), ("version", "1"), ("c", "main"),
-            ("e", &config.id.to_string()), ("e", &foreign.id.to_string()), ("e", &deb.id.to_string()), ("e", &container.id.to_string()), ("e", &x86.id.to_string()), ("e", &arm.id.to_string())]);
+        let config = signed(
+            &keys,
+            KIND_ASSET,
+            "",
+            vec![
+                ("i", "com.example.App"),
+                ("f", "linux-x86_64"),
+                ("T", "flatpak-oci"),
+                ("x", &"b".repeat(64)),
+                ("size", "42"),
+                ("m", "application/vnd.oci.image.config.v1+json"),
+                ("url", "https://elsewhere.example/config"),
+            ],
+        );
+        let foreign = signed(
+            &Keys::generate(),
+            KIND_ASSET,
+            "",
+            vec![
+                ("f", "linux-x86_64"),
+                ("T", "flatpak-oci"),
+                ("x", &"c".repeat(64)),
+                ("size", "42"),
+                ("m", "application/vnd.oci.image.config.v1+json"),
+                ("url", "https://untrusted.example/config"),
+            ],
+        );
+        let release = signed(
+            &keys,
+            KIND_RELEASE,
+            "",
+            vec![
+                ("d", "com.example.App@1"),
+                ("i", "com.example.App"),
+                ("version", "1"),
+                ("c", "main"),
+                ("e", &config.id.to_string()),
+                ("e", &foreign.id.to_string()),
+                ("e", &deb.id.to_string()),
+                ("e", &container.id.to_string()),
+                ("e", &x86.id.to_string()),
+                ("e", &arm.id.to_string()),
+            ],
+        );
         let mut feed = Feed::new();
-        absorb_all(&mut feed, &[listing, deb, container, config, foreign, x86, arm, release]);
+        absorb_all(
+            &mut feed,
+            &[listing, deb, container, config, foreign, x86, arm, release],
+        );
         let catalog = feed.catalog_for("linux-x86_64");
         let blobs = catalog.apps[0].oci_assets.as_ref().unwrap();
         assert_eq!(blobs.len(), 1);
         assert_eq!(blobs[0].url, "https://elsewhere.example/config");
-        assert!(feed.catalog_for("linux-aarch64").apps[0].oci_assets.as_ref().unwrap().is_empty());
-        assert_eq!(feed.catalog_for("linux-x86_64").apps[0].location, "https://example.com/x86.json");
-        assert_eq!(feed.catalog_for("linux-aarch64").apps[0].location, "https://example.com/arm.json");
+        assert!(
+            feed.catalog_for("linux-aarch64").apps[0]
+                .oci_assets
+                .as_ref()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            feed.catalog_for("linux-x86_64").apps[0].location,
+            "https://example.com/x86.json"
+        );
+        assert_eq!(
+            feed.catalog_for("linux-aarch64").apps[0].location,
+            "https://example.com/arm.json"
+        );
     }
 
     #[test]
     fn repeated_tags_do_not_treat_relay_hints_as_values() {
         let event = EventBuilder::new(Kind::Custom(KIND_RELEASE as u16), "")
             .tag(Tag::custom("e", [DIGEST, "wss://relay.example.com"]))
-            .finalize(&demo_keys()).unwrap();
+            .finalize(&demo_keys())
+            .unwrap();
         assert_eq!(Parts::parse(&event).unwrap().tag_values("e"), [DIGEST]);
     }
 
@@ -1252,10 +1407,16 @@ mod tests {
         assert_eq!(entry.version, "1.0.0");
         assert_eq!(entry.flatpak_ref, "app/com.example.Hello/x86_64/stable");
         assert_eq!(entry.location, "oci:/srv/registry/hello");
-        assert_eq!(entry.digest.as_deref(), Some(format!("sha256:{DIGEST}").as_str()));
+        assert_eq!(
+            entry.digest.as_deref(),
+            Some(format!("sha256:{DIGEST}").as_str())
+        );
         assert_eq!(entry.metadata, None);
         assert_eq!(entry.notes.as_deref(), Some("First release."));
-        assert_eq!(entry.publisher.pubkey, demo_keys().get_public_key().unwrap().to_string());
+        assert_eq!(
+            entry.publisher.pubkey,
+            demo_keys().get_public_key().unwrap().to_string()
+        );
         assert_eq!(entry.publisher.nip05, None);
         assert!(entry.published_at > 0);
     }
@@ -1315,11 +1476,17 @@ mod tests {
         let x86 = feed.catalog_for("linux-x86_64");
         assert_eq!(x86.apps.len(), 1);
         assert_eq!(x86.apps[0].version, "1.0.0");
-        assert_eq!(x86.apps[0].flatpak_ref, "app/com.example.Hello/x86_64/stable");
+        assert_eq!(
+            x86.apps[0].flatpak_ref,
+            "app/com.example.Hello/x86_64/stable"
+        );
         let arm = feed.catalog_for("linux-aarch64");
         assert_eq!(arm.apps.len(), 1);
         assert_eq!(arm.apps[0].version, "1.0.0");
-        assert_eq!(arm.apps[0].flatpak_ref, "app/com.example.Hello/aarch64/stable");
+        assert_eq!(
+            arm.apps[0].flatpak_ref,
+            "app/com.example.Hello/aarch64/stable"
+        );
         // the listing's coverage rides both rows
         assert_eq!(arm.apps[0].platforms, vec!["linux-x86_64", "linux-aarch64"]);
     }
@@ -1391,10 +1558,8 @@ mod tests {
     #[test]
     fn two_publishers_of_one_app_id_project_twice() {
         let a = demo_keys();
-        let b = Keys::parse(
-            "a462984d90b5badd1ddef88f19ee6ad74bfcb06f431afc9b7b6ce2f6dbf6af70",
-        )
-        .unwrap();
+        let b = Keys::parse("a462984d90b5badd1ddef88f19ee6ad74bfcb06f431afc9b7b6ce2f6dbf6af70")
+            .unwrap();
         let listing = |keys: &Keys, summary: &str| {
             signed(
                 keys,
@@ -1461,11 +1626,18 @@ mod tests {
         assert!(keys.contains(&a.get_public_key().unwrap().to_string().as_str()));
         assert!(keys.contains(&b.get_public_key().unwrap().to_string().as_str()));
         // each publisher's own summary rode along on their row
-        assert!(catalog.apps.iter().any(|app| app.summary == "first publisher"));
-        assert!(catalog
-            .apps
-            .iter()
-            .any(|app| app.summary == "second publisher"));
+        assert!(
+            catalog
+                .apps
+                .iter()
+                .any(|app| app.summary == "first publisher")
+        );
+        assert!(
+            catalog
+                .apps
+                .iter()
+                .any(|app| app.summary == "second publisher")
+        );
     }
 
     /// The migration case: the old key's designation hands the app id
@@ -1487,10 +1659,8 @@ mod tests {
     #[test]
     fn migrated_listing_steps_aside() {
         let a = demo_keys();
-        let b = Keys::parse(
-            "a462984d90b5badd1ddef88f19ee6ad74bfcb06f431afc9b7b6ce2f6dbf6af70",
-        )
-        .unwrap();
+        let b = Keys::parse("a462984d90b5badd1ddef88f19ee6ad74bfcb06f431afc9b7b6ce2f6dbf6af70")
+            .unwrap();
         let b_pubkey = b.get_public_key().unwrap().to_string();
         // a complete chain per key: listing, asset, release
         let chain = |keys: &Keys, summary: &str| {
@@ -1566,11 +1736,12 @@ mod tests {
         absorb_all(&mut feed, &[revoke]);
         assert_eq!(feed.catalog().apps.len(), 2);
         // and the handover annotation is gone with the designation
-        assert!(feed
-            .catalog()
-            .apps
-            .iter()
-            .all(|app| app.successor_to.is_none()));
+        assert!(
+            feed.catalog()
+                .apps
+                .iter()
+                .all(|app| app.successor_to.is_none())
+        );
     }
 
     /// A designation whose successor never lists suppresses nothing:
@@ -1578,10 +1749,8 @@ mod tests {
     #[test]
     fn successor_less_migration_keeps_the_row() {
         let a = demo_keys();
-        let b = Keys::parse(
-            "a462984d90b5badd1ddef88f19ee6ad74bfcb06f431afc9b7b6ce2f6dbf6af70",
-        )
-        .unwrap();
+        let b = Keys::parse("a462984d90b5badd1ddef88f19ee6ad74bfcb06f431afc9b7b6ce2f6dbf6af70")
+            .unwrap();
         let stranger = b.get_public_key().unwrap().to_string();
         let listing = signed(
             &a,
@@ -1646,7 +1815,10 @@ mod tests {
         let raw = app.as_json().replace("Original.", "Tampered.");
         let tampered = Event::from_json(raw).unwrap();
         let mut feed = Feed::new();
-        assert!(feed.absorb(tampered).is_err(), "tampered event must not absorb");
+        assert!(
+            feed.absorb(tampered).is_err(),
+            "tampered event must not absorb"
+        );
         assert!(feed.catalog().apps.is_empty());
     }
 
@@ -1664,7 +1836,10 @@ mod tests {
             &publisher,
             KIND_ASSET,
             "",
-            vec![("x", DIGEST), ("oci", &format!("docker://ghcr.io/x@sha256:{DIGEST}"))],
+            vec![
+                ("x", DIGEST),
+                ("oci", &format!("docker://ghcr.io/x@sha256:{DIGEST}")),
+            ],
         );
         let asset_id = asset.id.to_string();
         let release = signed(
@@ -1691,7 +1866,10 @@ mod tests {
             &keys,
             KIND_ASSET,
             "",
-            vec![("x", DIGEST), ("oci", &format!("docker://ghcr.io/x@sha256:{other}"))],
+            vec![
+                ("x", DIGEST),
+                ("oci", &format!("docker://ghcr.io/x@sha256:{other}")),
+            ],
         );
         let mut feed = Feed::new();
         assert!(
@@ -1749,7 +1927,10 @@ mod tests {
         let entry = &catalog.apps[0];
         assert_eq!(entry.version, "0.64.14");
         assert_eq!(entry.location, url);
-        assert_eq!(entry.digest.as_deref(), Some(format!("sha256:{DIGEST}").as_str()));
+        assert_eq!(
+            entry.digest.as_deref(),
+            Some(format!("sha256:{DIGEST}").as_str())
+        );
     }
 
     /// A release's non-flatpak artifacts (the AppImage and apk riding
@@ -1812,7 +1993,11 @@ mod tests {
         let catalog = feed.catalog();
         assert_eq!(catalog.apps.len(), 1);
         let entry = &catalog.apps[0];
-        assert!(entry.location.ends_with(DIGEST), "the bundle asset wins, got {}", entry.location);
+        assert!(
+            entry.location.ends_with(DIGEST),
+            "the bundle asset wins, got {}",
+            entry.location
+        );
     }
 
     /// A content-addressed URL whose path names a different sha256
@@ -1833,7 +2018,10 @@ mod tests {
             ],
         );
         let mut feed = Feed::new();
-        assert!(!feed.absorb(asset).unwrap(), "url/digest disagreement must skip");
+        assert!(
+            !feed.absorb(asset).unwrap(),
+            "url/digest disagreement must skip"
+        );
         assert!(feed.assets.is_empty());
     }
 
@@ -1844,23 +2032,20 @@ mod tests {
     #[test]
     fn foreign_release_shapes_are_skipped() {
         let keys = demo_keys();
-        let asset = signed(
-            &keys,
-            KIND_RELEASE,
-            "",
-            vec![("d", "stampede-android-apk")],
-        );
+        let asset = signed(&keys, KIND_RELEASE, "", vec![("d", "stampede-android-apk")]);
         let mut feed = Feed::new();
-        assert!(!feed.absorb(asset.clone()).unwrap(), "foreign d shape must skip");
+        assert!(
+            !feed.absorb(asset.clone()).unwrap(),
+            "foreign d shape must skip"
+        );
         assert!(feed.releases.is_empty());
         // and the relay frame path survives it: no session error
         let frame = serde_json::json!(["EVENT", "sub", serde_json::to_value(&asset).unwrap()]);
-        let (absorbed, eose) =
-            crate::relay::handle_frame(
-                &frame.to_string(),
-                &std::sync::Arc::new(std::sync::Mutex::new(feed)),
-            )
-            .unwrap();
+        let (absorbed, eose) = crate::relay::handle_frame(
+            &frame.to_string(),
+            &std::sync::Arc::new(std::sync::Mutex::new(feed)),
+        )
+        .unwrap();
         assert!(!absorbed && eose.is_none());
     }
 
@@ -2089,8 +2274,15 @@ mod tests {
         absorb_all(
             &mut feed,
             &[
-                listing, asset, release, foreign_asset, foreign_release,
-                kept_review, stray_review, reviewer_profile, stranger_profile,
+                listing,
+                asset,
+                release,
+                foreign_asset,
+                foreign_release,
+                kept_review,
+                stray_review,
+                reviewer_profile,
+                stranger_profile,
             ],
         );
         feed.trim();
@@ -2099,12 +2291,15 @@ mod tests {
         let reviews = feed.reviews();
         assert_eq!(reviews.reviews.len(), 1);
         assert_eq!(reviews.reviews[0].content, "Good app.");
-        assert!(feed
-            .profiles
-            .contains_key(&reviewer.get_public_key().unwrap().to_string()));
-        assert!(!feed
-            .profiles
-            .contains_key(&outsider.get_public_key().unwrap().to_string()));
+        assert!(
+            feed.profiles
+                .contains_key(&reviewer.get_public_key().unwrap().to_string())
+        );
+        assert!(
+            !feed
+                .profiles
+                .contains_key(&outsider.get_public_key().unwrap().to_string())
+        );
     }
 
     /// The change flag: a retained event arms it, taking disarms it,

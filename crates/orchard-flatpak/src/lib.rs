@@ -374,7 +374,13 @@ pub fn info(scope: Scope, app_id: &str) -> Command {
 /// the manifest of the commit that would be installed.
 pub fn remote_metadata(scope: Scope, remote: &str, app_id: &str) -> Command {
     let mut cmd = flatpak_command();
-    cmd.args(["remote-info", "--show-metadata", scope.flag(), remote, app_id]);
+    cmd.args([
+        "remote-info",
+        "--show-metadata",
+        scope.flag(),
+        remote,
+        app_id,
+    ]);
     cmd
 }
 
@@ -434,10 +440,7 @@ pub fn parse_remote_info(output: &str) -> (Option<String>, Option<String>) {
 pub fn installed_metadata(app_id: &str) -> Option<String> {
     let mut roots = vec![std::path::PathBuf::from("/var/lib/flatpak/app")];
     if let Some(home) = std::env::var_os("HOME") {
-        roots.push(
-            std::path::PathBuf::from(home)
-                .join(".local/share/flatpak/app"),
-        );
+        roots.push(std::path::PathBuf::from(home).join(".local/share/flatpak/app"));
     }
     roots
         .iter()
@@ -464,7 +467,8 @@ mod tests {
         bytes.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]); // version + sizes
         bytes.extend_from_slice(b"\x13\0\0\0app/com.example.Zap/x86_64/stable\0");
         bytes.extend_from_slice(b"\x1e\0\0\0");
-        let ini = "[Application]\nname=com.example.Zap\nruntime=org.freedesktop.Platform/x86_64/25.08\n";
+        let ini =
+            "[Application]\nname=com.example.Zap\nruntime=org.freedesktop.Platform/x86_64/25.08\n";
         bytes.extend_from_slice(ini.as_bytes());
         bytes.extend_from_slice(b"\0\0payload-bytes-past-the-header");
         let path = std::env::temp_dir().join("orchard-bundle-header-test.flatpak");
@@ -500,10 +504,7 @@ mod tests {
             let cmd = install_ref("org.gnome.Polari", "flathub", scope, false);
             let args = arg_strings(&cmd);
             let tail: Vec<String> = args.iter().skip(args.len() - 5).cloned().collect();
-            assert_eq!(
-                tail,
-                ["install", flag, "-y", "flathub", "org.gnome.Polari"]
-            );
+            assert_eq!(tail, ["install", flag, "-y", "flathub", "org.gnome.Polari"]);
         }
     }
 
@@ -538,7 +539,10 @@ mod tests {
         let cmd = install_image("oci:/abs/path/to/layout", true);
         let args = arg_strings(&cmd);
         assert!(args.contains(&"--no-deps".to_string()));
-        assert!(args.last().is_some_and(|last| last == "oci:/abs/path/to/layout"));
+        assert!(
+            args.last()
+                .is_some_and(|last| last == "oci:/abs/path/to/layout")
+        );
     }
 
     #[test]
@@ -588,10 +592,8 @@ mod tests {
     #[test]
     fn list_remotes_requests_the_four_columns() {
         let args = arg_strings(&list_remotes());
-        assert!(args
-            .contains(&"remotes".to_string()));
-        assert!(args
-            .contains(&"--columns=name,title,url,options".to_string()));
+        assert!(args.contains(&"remotes".to_string()));
+        assert!(args.contains(&"--columns=name,title,url,options".to_string()));
     }
 
     #[test]
@@ -633,7 +635,8 @@ mod tests {
     }
 
     #[test]
-    fn parse_remote_info_reads_size_lines() {        let (download, installed) = parse_remote_info(
+    fn parse_remote_info_reads_size_lines() {
+        let (download, installed) = parse_remote_info(
             "\n        ID: com.spotify.Client\n        Ref: \
              app/com.spotify.Client/x86_64/stable\n    Download Size: 9.8 MB\n   \
              Installed Size: 14.1 MB\n     Runtime: \

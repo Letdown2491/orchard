@@ -4,7 +4,7 @@
 //! packed and pushed. Sandbox permissions live in the tree's `metadata`
 //! ini, never here.
 
-use anyhow::{bail, Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -144,10 +144,10 @@ impl Manifest {
 /// Load and validate a manifest. Paths inside resolve relative to the
 /// manifest file's directory.
 pub fn load(path: &Path) -> Result<Manifest> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
-    let mut manifest: Manifest = toml::from_str(&raw)
-        .with_context(|| format!("parsing {}", path.display()))?;
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut manifest: Manifest =
+        toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
     let base = path.parent().unwrap_or(Path::new("."));
 
     if manifest.app.id.is_empty() {
@@ -216,7 +216,10 @@ tree = "tree"
         .unwrap();
         let manifest = load(&path).unwrap();
         assert_eq!(manifest.app.id, "com.example.App");
-        assert_eq!(manifest.app.description.as_deref(), Some("Long description."));
+        assert_eq!(
+            manifest.app.description.as_deref(),
+            Some("Long description.")
+        );
         assert!(manifest.artifact.tree.join("metadata").is_file());
         assert_eq!(manifest.release.channel, "stable");
         assert_eq!(manifest.ref_arch(), "x86_64");

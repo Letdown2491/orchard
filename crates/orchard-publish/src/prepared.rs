@@ -39,10 +39,17 @@ pub struct Component {
 
 impl Prepared {
     pub fn blob_assets(&self) -> Result<Vec<asset::BlobAsset>> {
-        self.components.iter().map(|c| Ok(asset::BlobAsset {
-            sha256: c.sha256.clone(), mime: c.mime.clone(), size: c.size,
-            url: c.url.clone().context("component needs a hosted URL")?,
-        })).collect()
+        self.components
+            .iter()
+            .map(|c| {
+                Ok(asset::BlobAsset {
+                    sha256: c.sha256.clone(),
+                    mime: c.mime.clone(),
+                    size: c.size,
+                    url: c.url.clone().context("component needs a hosted URL")?,
+                })
+            })
+            .collect()
     }
 }
 
@@ -125,13 +132,23 @@ pub fn write(
     for descriptor in std::iter::once(&manifest["config"])
         .chain(manifest["layers"].as_array().context("missing layers")?)
     {
-        let sha256 = asset::hash_hex(descriptor["digest"].as_str().context("missing digest")?)?.to_string();
+        let sha256 =
+            asset::hash_hex(descriptor["digest"].as_str().context("missing digest")?)?.to_string();
         let filename = sha256.clone();
-        fs::copy(layout.join("blobs/sha256").join(&sha256), output.join(&filename))?;
+        fs::copy(
+            layout.join("blobs/sha256").join(&sha256),
+            output.join(&filename),
+        )?;
         components.push(Component {
-            sha256, filename,
-            mime: descriptor["mediaType"].as_str().context("missing component MIME")?.into(),
-            size: descriptor["size"].as_u64().context("missing component size")?,
+            sha256,
+            filename,
+            mime: descriptor["mediaType"]
+                .as_str()
+                .context("missing component MIME")?
+                .into(),
+            size: descriptor["size"]
+                .as_u64()
+                .context("missing component size")?,
             url: None,
         });
     }
@@ -171,11 +188,19 @@ pub fn load_metadata(path: &Path) -> Result<Prepared> {
         bail!("prepared hash must be bare SHA-256");
     }
     asset::hash_hex(&asset.sha256)?;
-    if asset.components.is_empty() { bail!("prepared image needs config and layer components"); }
+    if asset.components.is_empty() {
+        bail!("prepared image needs config and layer components");
+    }
     for component in &asset.components {
-        if component.sha256.len() != 64 { bail!("component hash must be bare SHA-256"); }
+        if component.sha256.len() != 64 {
+            bail!("component hash must be bare SHA-256");
+        }
         asset::hash_hex(&component.sha256)?;
-        if Path::new(&component.filename).file_name().and_then(|v| v.to_str()) != Some(&component.filename) {
+        if Path::new(&component.filename)
+            .file_name()
+            .and_then(|v| v.to_str())
+            != Some(&component.filename)
+        {
             bail!("component filename must name a sibling file");
         }
     }
@@ -205,18 +230,33 @@ pub fn load(path: &Path) -> Result<Prepared> {
     if asset::hash_hex(&report.digest)? != asset.sha256 {
         bail!("prepared layout differs from manifest asset");
     }
-    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(path.parent().unwrap_or(Path::new(".")).join(&asset.filename))?)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(
+        path.parent()
+            .unwrap_or(Path::new("."))
+            .join(&asset.filename),
+    )?)?;
     let descriptors: Vec<_> = std::iter::once(&manifest["config"])
-        .chain(manifest["layers"].as_array().context("missing layers")?).collect();
-    if descriptors.len() != asset.components.len() { bail!("component list differs from manifest"); }
+        .chain(manifest["layers"].as_array().context("missing layers")?)
+        .collect();
+    if descriptors.len() != asset.components.len() {
+        bail!("component list differs from manifest");
+    }
     for (descriptor, component) in descriptors.iter().zip(&asset.components) {
         if descriptor["digest"].as_str() != Some(&format!("sha256:{}", component.sha256))
             || descriptor["mediaType"].as_str() != Some(&component.mime)
-            || descriptor["size"].as_u64() != Some(component.size) {
+            || descriptor["size"].as_u64() != Some(component.size)
+        {
             bail!("component metadata differs from manifest");
         }
-        let (hash, size) = asset::file_hash(&path.parent().unwrap_or(Path::new(".")).join(&component.filename))?;
-        if hash != component.sha256 || size != component.size { bail!("prepared component changed"); }
+        let (hash, size) = asset::file_hash(
+            &path
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join(&component.filename),
+        )?;
+        if hash != component.sha256 || size != component.size {
+            bail!("prepared component changed");
+        }
     }
     validate_report(&asset, &report)?;
     Ok(asset)
@@ -282,7 +322,8 @@ mod tests {
         assert!(first.components.iter().all(|c| c.url.is_none()));
         for component in &first.components {
             let (hash, size) = asset::file_hash(&root.join(&component.filename)).unwrap();
-            assert_eq!(hash, component.sha256); assert_eq!(size, component.size);
+            assert_eq!(hash, component.sha256);
+            assert_eq!(size, component.size);
         }
         let layer_path = root.join(&first.components[1].filename);
         let layer_bytes = fs::read(&layer_path).unwrap();

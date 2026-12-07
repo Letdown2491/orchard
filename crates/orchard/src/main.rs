@@ -44,9 +44,13 @@ fn start_indexd(catalog: orchard_core::CatalogFile, settings: orchard_core::Sett
             // the settings handle stays live: relay edits in the
             // client's settings page reach the relay session and the
             // crawlers within a second, no restart
-            if let Err(err) =
-                runtime.block_on(orchard_indexd::serve(addr, std::sync::Arc::new(catalog), None, settings, cache))
-            {
+            if let Err(err) = runtime.block_on(orchard_indexd::serve(
+                addr,
+                std::sync::Arc::new(catalog),
+                None,
+                settings,
+                cache,
+            )) {
                 eprintln!("indexd failed: {err:#}");
             }
         })
@@ -92,22 +96,21 @@ fn start_indexd(catalog: orchard_core::CatalogFile, settings: orchard_core::Sett
 /// Catalog file candidates, mirroring indexd's standalone runner.
 pub fn catalog_file_paths() -> Vec<std::path::PathBuf> {
     let mut paths = Vec::new();
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.ancestors().nth(2).map(|a| a.to_path_buf())) {
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.ancestors().nth(2).map(|a| a.to_path_buf()))
+    {
         paths.push(exe_dir.join("demo/catalog.json"));
     }
     paths.push("demo/catalog.json".into());
     if let Some(home) = std::env::var_os("HOME") {
-        paths.push(
-            std::path::PathBuf::from(home).join("Documents/orchard/demo/catalog.json"),
-        );
+        paths.push(std::path::PathBuf::from(home).join("Documents/orchard/demo/catalog.json"));
     }
     if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
         paths.push(std::path::PathBuf::from(data).join("orchard/catalog.json"));
     }
     if let Some(home) = std::env::var_os("HOME") {
-        paths.push(
-            std::path::PathBuf::from(home).join(".local/share/orchard/catalog.json"),
-        );
+        paths.push(std::path::PathBuf::from(home).join(".local/share/orchard/catalog.json"));
     }
     paths
 }
@@ -123,15 +126,16 @@ fn main() {
     // live there too. A real install has no seed file and an empty
     // base; gating the server on one would strand the whole Orchard
     // channel on a demo artifact.
-    let seed_catalog = catalog_file_paths()
-        .iter()
-        .find_map(|path| {
-            let bytes = std::fs::read(path).ok()?;
-            serde_json::from_slice::<orchard_core::CatalogFile>(&bytes).ok()
-        });
+    let seed_catalog = catalog_file_paths().iter().find_map(|path| {
+        let bytes = std::fs::read(path).ok()?;
+        serde_json::from_slice::<orchard_core::CatalogFile>(&bytes).ok()
+    });
     let settings = orchard_core::SettingsHandle::load_default();
     start_indexd(
-        seed_catalog.unwrap_or(orchard_core::CatalogFile { version: 1, apps: Vec::new() }),
+        seed_catalog.unwrap_or(orchard_core::CatalogFile {
+            version: 1,
+            apps: Vec::new(),
+        }),
         settings.clone(),
     );
     let settings_for_root = settings.clone();

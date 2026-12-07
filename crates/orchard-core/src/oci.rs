@@ -25,7 +25,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use sha2::{Digest as _, Sha256};
 
 /// Accept header for manifest fetches: OCI and Docker manifest/index types.
@@ -230,11 +230,7 @@ pub fn verify(location: &Location, pinned_digest: Option<&str>) -> Result<Verify
 /// A cached `dest` is re-hashed rather than re-downloaded. Returns
 /// the report with digest and sizes; the bundle header (ref, metadata
 /// ini) is the flatpak crate's parse and the caller merges it in.
-pub fn verify_bundle(
-    url: &str,
-    pinned_digest: Option<&str>,
-    dest: &Path,
-) -> Result<VerifyReport> {
+pub fn verify_bundle(url: &str, pinned_digest: Option<&str>, dest: &Path) -> Result<VerifyReport> {
     let pinned = pinned_digest.ok_or_else(|| {
         anyhow!("https artifact has no pinned digest: the event must carry the sha256")
     })?;
@@ -258,12 +254,19 @@ pub fn verify_bundle(
         }
         let digest = format!(
             "sha256:{}",
-            hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
+            hasher
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         );
         check_pin(Some(pinned), &digest)?;
         return Ok(bundle_report(&digest, size));
     }
-    let response = agent().get(url).call().with_context(|| format!("fetching {url}"))?;
+    let response = agent()
+        .get(url)
+        .call()
+        .with_context(|| format!("fetching {url}"))?;
     let mut reader = response.into_reader();
     let tmp = dest.with_extension("part");
     if let Some(parent) = dest.parent() {
@@ -288,14 +291,17 @@ pub fn verify_bundle(
     }
     let digest = format!(
         "sha256:{}",
-        hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     );
     if let Err(err) = check_pin(Some(pinned), &digest) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err);
     }
-    std::fs::rename(&tmp, dest)
-        .with_context(|| format!("moving {} into place", tmp.display()))?;
+    std::fs::rename(&tmp, dest).with_context(|| format!("moving {} into place", tmp.display()))?;
     Ok(bundle_report(&digest, size))
 }
 
@@ -311,9 +317,10 @@ fn bundle_report(digest: &str, size: u64) -> VerifyReport {
     }
 }
 
-fn verify_local(dir: &Path, pinned: Option<&str>) -> Result<VerifyReport> {    let index_path = dir.join("index.json");
-    let index_bytes = std::fs::read(&index_path)
-        .with_context(|| format!("reading {}", index_path.display()))?;
+fn verify_local(dir: &Path, pinned: Option<&str>) -> Result<VerifyReport> {
+    let index_path = dir.join("index.json");
+    let index_bytes =
+        std::fs::read(&index_path).with_context(|| format!("reading {}", index_path.display()))?;
     let index: serde_json::Value = serde_json::from_slice(&index_bytes)
         .with_context(|| format!("parsing {}", index_path.display()))?;
     let manifests = index
@@ -386,8 +393,8 @@ fn resolve_manifest(
     let bytes = fetch.get(&url)?;
 
     // A tag may resolve to an index; select this machine's arch entry.
-    let parsed: serde_json::Value = serde_json::from_slice(&bytes)
-        .with_context(|| format!("parsing manifest from {url}"))?;
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&bytes).with_context(|| format!("parsing manifest from {url}"))?;
     if parsed.get("manifests").is_some() {
         let wanted = arch_names();
         let entry = parsed["manifests"]
@@ -422,15 +429,34 @@ fn resolve_manifest(
 pub fn download_layout(location: &Location, pinned: Option<&str>, dest: &Path) -> Result<String> {
     let agent = agent();
     let (base, repository) = match location {
-        Location::Registry { registry, repository, scheme, .. } =>
-            (registry_base(registry, scheme.as_deref()), repository.as_str()),
-        Location::ManifestUrl(url) => (url.rsplit_once('/').context("manifest URL has no parent")?.0.to_owned(), ""),
+        Location::Registry {
+            registry,
+            repository,
+            scheme,
+            ..
+        } => (
+            registry_base(registry, scheme.as_deref()),
+            repository.as_str(),
+        ),
+        Location::ManifestUrl(url) => (
+            url.rsplit_once('/')
+                .context("manifest URL has no parent")?
+                .0
+                .to_owned(),
+            "",
+        ),
         Location::OciDir(_) => bail!("location is already a local layout"),
         Location::Https { .. } => bail!("a bundle downloads through verify_bundle"),
     };
     let mut fetch = RegistryFetch::new(&agent, repository);
     let (manifest_bytes, digest) = match location {
-        Location::Registry { digest, tag, .. } => resolve_manifest(&mut fetch, &base, repository, digest.as_deref().or(tag.as_deref()), pinned)?,
+        Location::Registry { digest, tag, .. } => resolve_manifest(
+            &mut fetch,
+            &base,
+            repository,
+            digest.as_deref().or(tag.as_deref()),
+            pinned,
+        )?,
         Location::ManifestUrl(url) => {
             let pin = pinned.context("manifest asset requires a SHA-256 pin")?;
             let bytes = read_body(agent.get(url).call()?.into_reader(), url)?;
@@ -438,7 +464,9 @@ pub fn download_layout(location: &Location, pinned: Option<&str>, dest: &Path) -
             check_pin(Some(pin), &digest)?;
             (bytes, digest)
         }
-        Location::OciDir(_) | Location::Https { .. } => bail!("location does not support OCI manifest fetching"),
+        Location::OciDir(_) | Location::Https { .. } => {
+            bail!("location does not support OCI manifest fetching")
+        }
     };
 
     let parsed: serde_json::Value = serde_json::from_slice(&manifest_bytes)
@@ -465,7 +493,10 @@ pub fn download_layout(location: &Location, pinned: Option<&str>, dest: &Path) -
     let blobs = staging.join("blobs/sha256");
     std::fs::create_dir_all(&blobs).with_context(|| format!("creating {}", staging.display()))?;
     let result = (|| -> Result<()> {
-        std::fs::write(blobs.join(digest.trim_start_matches("sha256:")), &manifest_bytes)?;
+        std::fs::write(
+            blobs.join(digest.trim_start_matches("sha256:")),
+            &manifest_bytes,
+        )?;
         fetch_blob_to(&mut fetch, &base, repository, config_digest, &blobs)?;
         for (layer_digest, _size) in &layers {
             fetch_blob_to(&mut fetch, &base, repository, layer_digest, &blobs)?;
@@ -478,7 +509,10 @@ pub fn download_layout(location: &Location, pinned: Option<&str>, dest: &Path) -
                 "size": manifest_bytes.len(),
             }],
         });
-        std::fs::write(staging.join("index.json"), serde_json::to_vec_pretty(&index)?)?;
+        std::fs::write(
+            staging.join("index.json"),
+            serde_json::to_vec_pretty(&index)?,
+        )?;
         std::fs::write(
             staging.join("oci-layout"),
             "{\"imageLayoutVersion\":\"1.0.0\"}\n",
@@ -509,8 +543,11 @@ fn fetch_blob_to(
     blobs: &Path,
 ) -> Result<()> {
     let hex = crate::oci_asset::hash_hex(digest)?;
-    let url = if repository.is_empty() { format!("{base}/{hex}") }
-        else { format!("{base}/v2/{repository}/blobs/{digest}") };
+    let url = if repository.is_empty() {
+        format!("{base}/{hex}")
+    } else {
+        format!("{base}/v2/{repository}/blobs/{digest}")
+    };
     let response = fetch.get_response(&url)?;
     save_blob(response, &url, digest, blobs)
 }
@@ -535,7 +572,11 @@ fn save_blob(response: ureq::Response, url: &str, digest: &str, blobs: &Path) ->
     }
     let hashed: String = format!(
         "sha256:{}",
-        hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     );
     if hashed != digest {
         let _ = std::fs::remove_file(&tmp);
@@ -623,11 +664,7 @@ impl<'a> RegistryFetch<'a> {
                     && let Some(challenge) = response.header("www-authenticate")
                 {
                     let client = format!("orchard/{}", env!("CARGO_PKG_VERSION"));
-                    self.token = Some(token_from_challenge(
-                        challenge,
-                        self.repository,
-                        &client,
-                    )?);
+                    self.token = Some(token_from_challenge(challenge, self.repository, &client)?);
                     return self
                         .send(url, self.token.as_deref())
                         .map_err(|err| anyhow!("GET {url} after token: {err}"));
@@ -654,9 +691,14 @@ impl<'a> RegistryFetch<'a> {
 
 fn read_body(reader: impl std::io::Read, url: &str) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(reader, 16 * 1024 * 1024 + 1), &mut bytes)
-        .with_context(|| format!("reading body of {url}"))?;
-    if bytes.len() > 16 * 1024 * 1024 { bail!("OCI metadata exceeds size limit"); }
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(reader, 16 * 1024 * 1024 + 1),
+        &mut bytes,
+    )
+    .with_context(|| format!("reading body of {url}"))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        bail!("OCI metadata exceeds size limit");
+    }
     Ok(bytes)
 }
 
@@ -705,7 +747,10 @@ pub fn fetchable_url(url: &str) -> bool {
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     // strip userinfo, then the port; unwrap an IPv6 bracketed host
-    let authority = authority.rsplit_once('@').map(|(_, a)| a).unwrap_or(authority);
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, a)| a)
+        .unwrap_or(authority);
     let host = match authority.strip_prefix('[') {
         Some(rest) => rest.split(']').next().unwrap_or(rest),
         None => authority.split(':').next().unwrap_or(authority),
@@ -720,7 +765,11 @@ pub fn fetchable_url(url: &str) -> bool {
 
 /// The pure half of [`token_from_challenge`]: the realm and the fully
 /// formed token URL for a challenge.
-pub fn token_endpoint(challenge: &str, repository: &str, client_id: &str) -> Result<(String, String)> {
+pub fn token_endpoint(
+    challenge: &str,
+    repository: &str,
+    client_id: &str,
+) -> Result<(String, String)> {
     let mut realm = None;
     let mut service = None;
     let mut scope = Some(format!("repository:{repository}:pull"));
@@ -846,15 +895,11 @@ fn apply_config_labels(config_bytes: &[u8], report: &mut VerifyReport) {
         .cloned()
         .unwrap_or(serde_json::Value::Null);
     let get = |key: &str| -> Option<String> {
-        labels
-            .get(key)
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
+        labels.get(key).and_then(|v| v.as_str()).map(str::to_string)
     };
     report.flatpak_ref = get("org.flatpak.ref");
     report.metadata = get("org.flatpak.metadata");
-    report.installed_size = get("org.flatpak.installed-size")
-        .and_then(|s| s.parse().ok());
+    report.installed_size = get("org.flatpak.installed-size").and_then(|s| s.parse().ok());
 }
 
 /// Read a blob from an OCI layout, verifying its content matches the digest
@@ -868,11 +913,13 @@ fn read_local_blob(dir: &Path, digest: &str) -> Result<Vec<u8>> {
     if std::fs::metadata(&path)?.len() > 16 * 1024 * 1024 {
         bail!("OCI metadata blob exceeds size limit");
     }
-    let bytes = std::fs::read(&path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let actual = sha256_digest(&bytes);
     if actual != digest {
-        bail!("blob integrity failure: {} hashes to {actual}", path.display());
+        bail!(
+            "blob integrity failure: {} hashes to {actual}",
+            path.display()
+        );
     }
     Ok(bytes)
 }
@@ -890,14 +937,12 @@ fn check_pin(pinned: Option<&str>, actual: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    const DIGEST_PIN: &str = "sha256:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    const DIGEST_PIN: &str =
+        "sha256:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
     /// Unique per test: tests run in parallel and must not share a layout.
     fn unique_dir(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "orchard-oci-test-{}-{name}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("orchard-oci-test-{}-{name}", std::process::id()))
     }
 
     /// Build a minimal but valid OCI layout in a temp dir: one config, one
@@ -959,13 +1004,8 @@ mod tests {
                 "size": manifest_bytes.len()
             }]
         });
-        std::fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap())
-            .unwrap();
-        std::fs::write(
-            dir.join("oci-layout"),
-            br#"{"imageLayoutVersion":"1.0.0"}"#,
-        )
-        .unwrap();
+        std::fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+        std::fs::write(dir.join("oci-layout"), br#"{"imageLayoutVersion":"1.0.0"}"#).unwrap();
 
         (dir, manifest_digest)
     }
@@ -980,8 +1020,7 @@ mod tests {
     #[test]
     #[ignore]
     fn verifies_ghcr_through_the_token_challenge() {
-        let location =
-            Location::parse("docker://ghcr.io/letdown2491/orchard").unwrap();
+        let location = Location::parse("docker://ghcr.io/letdown2491/orchard").unwrap();
         let pin = "sha256:151fce148d463871c07a28342dc9064c6e52ce0cc5a20ecca99311811888753f";
         let report = verify(&location, Some(pin)).unwrap();
         assert_eq!(
@@ -1021,10 +1060,14 @@ mod tests {
         assert!(fetchable_url("https://ghcr.io/v2/name/manifests/sha256:00"));
         // plain http only on loopback: the dev registry, not an
         // intranet pivot or a link-local metadata service
-        assert!(fetchable_url("http://127.0.0.1:5000/v2/name/manifests/sha256:00"));
+        assert!(fetchable_url(
+            "http://127.0.0.1:5000/v2/name/manifests/sha256:00"
+        ));
         assert!(fetchable_url("http://localhost:9999/v2/name"));
         assert!(!fetchable_url("http://169.254.169.254/latest/meta-data"));
-        assert!(!fetchable_url("http://10.0.0.4/v2/name/manifests/sha256:00"));
+        assert!(!fetchable_url(
+            "http://10.0.0.4/v2/name/manifests/sha256:00"
+        ));
         assert!(!fetchable_url("http://registry.internal/v2/name"));
         // no scheme, no fetch
         assert!(!fetchable_url("file:///etc/passwd"));
@@ -1040,7 +1083,13 @@ mod tests {
             report.flatpak_ref.as_deref(),
             Some("app/com.example.Hello/x86_64/stable")
         );
-        assert!(report.metadata.as_deref().unwrap_or("").starts_with("[Application]"));
+        assert!(
+            report
+                .metadata
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("[Application]")
+        );
         assert_eq!(report.download_size, 11);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1106,7 +1155,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(realm, "https://auth.docker.io/token");
-        assert!(url.contains("scope=repository%3Aowner%2Frepo%3Apull"), "{url}");
+        assert!(
+            url.contains("scope=repository%3Aowner%2Frepo%3Apull"),
+            "{url}"
+        );
 
         // a challenge without a realm is a hard error
         assert!(token_endpoint("Bearer service=\"x\"", "owner/repo", "c").is_err());
@@ -1155,10 +1207,7 @@ mod tests {
         assert_eq!(loc.install_arg(), "docker://localhost:5000/hello");
 
         // digest refs split off before the tag logic sees them
-        let digest_ref = format!(
-            "docker://localhost:5000/hello@{}",
-            DIGEST_PIN
-        );
+        let digest_ref = format!("docker://localhost:5000/hello@{}", DIGEST_PIN);
         let loc = Location::parse(&digest_ref).unwrap();
         assert_eq!(
             loc,
@@ -1195,10 +1244,7 @@ mod tests {
             registry_base("localhost:5000", None),
             "http://localhost:5000"
         );
-        assert_eq!(
-            registry_base("ghcr.io", None),
-            "https://ghcr.io"
-        );
+        assert_eq!(registry_base("ghcr.io", None), "https://ghcr.io");
         assert_eq!(
             registry_base("localhost:5000", Some("https")),
             "https://localhost:5000"
@@ -1209,7 +1255,9 @@ mod tests {
 /// Blossom stores each child blob beside the manifest, addressed by bare hash.
 fn blossom_blob_url(manifest_url: &str, digest: &str) -> Result<String> {
     let hex = crate::oci_asset::hash_hex(digest)?;
-    let (base, _) = manifest_url.rsplit_once('/').context("manifest URL needs a parent")?;
+    let (base, _) = manifest_url
+        .rsplit_once('/')
+        .context("manifest URL needs a parent")?;
     Ok(format!("{base}/{hex}"))
 }
 
@@ -1242,12 +1290,21 @@ mod manifest_asset_tests {
                 let mut stream = loop {
                     match listener.accept() {
                         Ok((stream, _)) => break stream,
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => std::thread::yield_now(),
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::yield_now()
+                        }
                         Err(e) => panic!("fixture accept: {e}"),
                     }
                 };
-                stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-                stream.set_write_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(std::time::Duration::from_secs(10)))
+                    .unwrap();
                 let mut request = Vec::new();
                 while !request.ends_with(b"\r\n\r\n") {
                     let mut byte = [0];
@@ -1255,8 +1312,15 @@ mod manifest_asset_tests {
                     request.push(byte[0]);
                     assert!(request.len() < 16384);
                 }
-                assert!(String::from_utf8_lossy(&request).starts_with(&format!("GET {path} HTTP/1.1")));
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+                assert!(
+                    String::from_utf8_lossy(&request).starts_with(&format!("GET {path} HTTP/1.1"))
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                )
+                .unwrap();
                 stream.write_all(&bytes).unwrap();
             }
         });
@@ -1267,21 +1331,55 @@ mod manifest_asset_tests {
     fn inspection_fetches_only_manifest_and_config_then_install_verifies_layers() {
         let (manifest, config, layer) = fixture();
         let pin = sha256_digest(&manifest);
-        let config_path = format!("/{}", crate::oci_asset::hash_hex(&sha256_digest(&config)).unwrap());
-        let layer_path = format!("/{}", crate::oci_asset::hash_hex(&sha256_digest(&layer)).unwrap());
-        let (base, server) = serve(vec![("/manifest".into(), manifest.clone()), (config_path.clone(), config.clone())]);
-        let report = verify(&Location::ManifestUrl(format!("{base}/manifest")), Some(&pin)).unwrap();
+        let config_path = format!(
+            "/{}",
+            crate::oci_asset::hash_hex(&sha256_digest(&config)).unwrap()
+        );
+        let layer_path = format!(
+            "/{}",
+            crate::oci_asset::hash_hex(&sha256_digest(&layer)).unwrap()
+        );
+        let (base, server) = serve(vec![
+            ("/manifest".into(), manifest.clone()),
+            (config_path.clone(), config.clone()),
+        ]);
+        let report = verify(
+            &Location::ManifestUrl(format!("{base}/manifest")),
+            Some(&pin),
+        )
+        .unwrap();
         assert!(report.metadata.unwrap().contains("shared=network"));
         assert_eq!(report.digest, pin);
         server.join().unwrap(); // fixture never serves a layer during inspection
-        let root = std::env::temp_dir().join(format!("orchard-manifest-install-{}", std::process::id()));
-        let (base, server) = serve(vec![("/manifest".into(), manifest.clone()), (config_path.clone(), config.clone()), (layer_path.clone(), layer)]);
-        download_layout(&Location::ManifestUrl(format!("{base}/manifest")), Some(&pin), &root).unwrap();
+        let root =
+            std::env::temp_dir().join(format!("orchard-manifest-install-{}", std::process::id()));
+        let (base, server) = serve(vec![
+            ("/manifest".into(), manifest.clone()),
+            (config_path.clone(), config.clone()),
+            (layer_path.clone(), layer),
+        ]);
+        download_layout(
+            &Location::ManifestUrl(format!("{base}/manifest")),
+            Some(&pin),
+            &root,
+        )
+        .unwrap();
         server.join().unwrap();
         crate::oci_asset::validate_layout(&root).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        let (base, server) = serve(vec![("/manifest".into(), manifest), (config_path, config), (layer_path, b"tampered".to_vec())]);
-        assert!(download_layout(&Location::ManifestUrl(format!("{base}/manifest")), Some(&pin), &root).is_err());
+        let (base, server) = serve(vec![
+            ("/manifest".into(), manifest),
+            (config_path, config),
+            (layer_path, b"tampered".to_vec()),
+        ]);
+        assert!(
+            download_layout(
+                &Location::ManifestUrl(format!("{base}/manifest")),
+                Some(&pin),
+                &root
+            )
+            .is_err()
+        );
         server.join().unwrap();
         assert!(!root.exists());
     }
@@ -1290,12 +1388,30 @@ mod manifest_asset_tests {
     fn inspection_rejects_wrong_manifest_and_config() {
         let (manifest, config, _) = fixture();
         let (base, server) = serve(vec![("/manifest".into(), manifest.clone())]);
-        assert!(verify(&Location::ManifestUrl(format!("{base}/manifest")), Some(&format!("sha256:{}", "0".repeat(64)))).is_err());
+        assert!(
+            verify(
+                &Location::ManifestUrl(format!("{base}/manifest")),
+                Some(&format!("sha256:{}", "0".repeat(64)))
+            )
+            .is_err()
+        );
         server.join().unwrap();
         let pin = sha256_digest(&manifest);
-        let config_path = format!("/{}", crate::oci_asset::hash_hex(&sha256_digest(&config)).unwrap());
-        let (base, server) = serve(vec![("/manifest".into(), manifest), (config_path, b"tampered".to_vec())]);
-        assert!(verify(&Location::ManifestUrl(format!("{base}/manifest")), Some(&pin)).is_err());
+        let config_path = format!(
+            "/{}",
+            crate::oci_asset::hash_hex(&sha256_digest(&config)).unwrap()
+        );
+        let (base, server) = serve(vec![
+            ("/manifest".into(), manifest),
+            (config_path, b"tampered".to_vec()),
+        ]);
+        assert!(
+            verify(
+                &Location::ManifestUrl(format!("{base}/manifest")),
+                Some(&pin)
+            )
+            .is_err()
+        );
         server.join().unwrap();
     }
 
@@ -1304,23 +1420,43 @@ mod manifest_asset_tests {
         use crate::oci_asset::BlobAsset;
         let (manifest, config, layer) = fixture();
         let pin = sha256_digest(&manifest);
-        let (manifest_base, manifests) = serve(vec![("/image".into(), manifest.clone()), ("/image".into(), manifest.clone())]);
-        let (blob_base, blobs) = serve(vec![("/config.json".into(), config.clone()),
-            ("/config.json".into(), config.clone()), ("/payload".into(), layer.clone())]);
+        let (manifest_base, manifests) = serve(vec![
+            ("/image".into(), manifest.clone()),
+            ("/image".into(), manifest.clone()),
+        ]);
+        let (blob_base, blobs) = serve(vec![
+            ("/config.json".into(), config.clone()),
+            ("/config.json".into(), config.clone()),
+            ("/payload".into(), layer.clone()),
+        ]);
         let mut assets = vec![
-            BlobAsset { sha256: crate::oci_asset::hash_hex(&sha256_digest(&config)).unwrap().into(),
-                url: format!("{blob_base}/config.json"), mime: "application/vnd.oci.image.config.v1+json".into(), size: config.len() as u64 },
-            BlobAsset { sha256: crate::oci_asset::hash_hex(&sha256_digest(&layer)).unwrap().into(),
-                url: format!("{blob_base}/payload"), mime: "application/vnd.oci.image.layer.v1.tar+gzip".into(), size: layer.len() as u64 },
+            BlobAsset {
+                sha256: crate::oci_asset::hash_hex(&sha256_digest(&config))
+                    .unwrap()
+                    .into(),
+                url: format!("{blob_base}/config.json"),
+                mime: "application/vnd.oci.image.config.v1+json".into(),
+                size: config.len() as u64,
+            },
+            BlobAsset {
+                sha256: crate::oci_asset::hash_hex(&sha256_digest(&layer))
+                    .unwrap()
+                    .into(),
+                url: format!("{blob_base}/payload"),
+                mime: "application/vnd.oci.image.layer.v1.tar+gzip".into(),
+                size: layer.len() as u64,
+            },
         ];
         let location = Location::parse(&format!("{manifest_base}/image")).unwrap();
         let report = verify_with_assets(&location, Some(&pin), Some(&assets)).unwrap();
         assert!(report.metadata.unwrap().contains("shared=network"));
-        let root = std::env::temp_dir().join(format!("orchard-explicit-assets-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("orchard-explicit-assets-{}", std::process::id()));
         download_layout_with_assets(&location, Some(&pin), &root, Some(&assets)).unwrap();
         crate::oci_asset::validate_layout(&root).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
-        manifests.join().unwrap(); blobs.join().unwrap();
+        manifests.join().unwrap();
+        blobs.join().unwrap();
         // Matching platform/target is insufficient: each descriptor must match.
         assert!(asset_descriptors(&manifest, &assets[..1]).is_err());
         assets[1].size += 1;
@@ -1329,11 +1465,24 @@ mod manifest_asset_tests {
         assets[1].mime = "application/octet-stream".into();
         assert!(asset_descriptors(&manifest, &assets).is_err());
         assets[1].mime = "application/vnd.oci.image.layer.v1.tar+gzip".into();
-        let (base, server) = serve(vec![("/image".into(), manifest),
-            ("/config".into(), config), ("/layer".into(), b"tampered".to_vec())]);
-        assets[0].url = format!("{base}/config"); assets[1].url = format!("{base}/layer");
-        assert!(download_layout_with_assets(&Location::parse(&format!("{base}/image")).unwrap(), Some(&pin), &root, Some(&assets)).is_err());
-        assert!(!root.exists()); server.join().unwrap();
+        let (base, server) = serve(vec![
+            ("/image".into(), manifest),
+            ("/config".into(), config),
+            ("/layer".into(), b"tampered".to_vec()),
+        ]);
+        assets[0].url = format!("{base}/config");
+        assets[1].url = format!("{base}/layer");
+        assert!(
+            download_layout_with_assets(
+                &Location::parse(&format!("{base}/image")).unwrap(),
+                Some(&pin),
+                &root,
+                Some(&assets)
+            )
+            .is_err()
+        );
+        assert!(!root.exists());
+        server.join().unwrap();
     }
 
     #[test]
@@ -1352,10 +1501,18 @@ fn asset_response(url: &str) -> Result<ureq::Response> {
         bail!("asset URL must use HTTP or HTTPS");
     }
     let agent = agent();
-    let path = url.split_once("://").and_then(|(_, rest)| rest.split_once('/')).map(|(_, path)| path);
-    let repository = path.and_then(|path| path.strip_prefix("v2/"))
-        .and_then(|path| path.rsplit_once("/blobs/").or_else(|| path.rsplit_once("/manifests/")))
-        .map(|(repo, _)| repo).unwrap_or("");
+    let path = url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .map(|(_, path)| path);
+    let repository = path
+        .and_then(|path| path.strip_prefix("v2/"))
+        .and_then(|path| {
+            path.rsplit_once("/blobs/")
+                .or_else(|| path.rsplit_once("/manifests/"))
+        })
+        .map(|(repo, _)| repo)
+        .unwrap_or("");
     RegistryFetch::new(&agent, repository).get_response(url)
 }
 
@@ -1363,9 +1520,20 @@ fn asset_manifest(location: &Location, pin: Option<&str>) -> Result<(Vec<u8>, St
     let pin = pin.context("manifest asset requires a SHA-256 pin")?;
     let url = match location {
         Location::ManifestUrl(url) | Location::Https { url } => url.clone(),
-        Location::Registry { registry, repository, scheme, digest, .. } => {
-            if let Some(digest) = digest { check_pin(Some(pin), digest)?; }
-            format!("{}/v2/{repository}/manifests/{pin}", registry_base(registry, scheme.as_deref()))
+        Location::Registry {
+            registry,
+            repository,
+            scheme,
+            digest,
+            ..
+        } => {
+            if let Some(digest) = digest {
+                check_pin(Some(pin), digest)?;
+            }
+            format!(
+                "{}/v2/{repository}/manifests/{pin}",
+                registry_base(registry, scheme.as_deref())
+            )
         }
         Location::OciDir(_) => bail!("software assets require a hosted manifest"),
     };
@@ -1375,32 +1543,61 @@ fn asset_manifest(location: &Location, pin: Option<&str>) -> Result<(Vec<u8>, St
     Ok((bytes, digest))
 }
 
-fn asset_descriptors<'a>(bytes: &[u8], assets: &'a [crate::oci_asset::BlobAsset]) -> Result<Vec<&'a crate::oci_asset::BlobAsset>> {
+fn asset_descriptors<'a>(
+    bytes: &[u8],
+    assets: &'a [crate::oci_asset::BlobAsset],
+) -> Result<Vec<&'a crate::oci_asset::BlobAsset>> {
     let manifest: serde_json::Value = serde_json::from_slice(bytes)?;
-    let layers = manifest["layers"].as_array().context("manifest has no layers")?;
-    std::iter::once(&manifest["config"]).chain(layers).map(|descriptor| {
-        let hash = crate::oci_asset::hash_hex(descriptor["digest"].as_str().context("missing descriptor digest")?)?;
-        let size = descriptor["size"].as_u64().context("missing descriptor size")?;
-        let mime = descriptor["mediaType"].as_str().context("missing descriptor MIME")?;
-        let matches: Vec<_> = assets.iter().filter(|a| a.sha256 == hash).collect();
-        let asset = *matches.first().context("release has no asset for OCI descriptor")?;
-        if matches.iter().any(|a| a.size != size || a.mime != mime) {
-            bail!("software asset differs from OCI descriptor");
-        }
-        Ok(asset)
-    }).collect()
+    let layers = manifest["layers"]
+        .as_array()
+        .context("manifest has no layers")?;
+    std::iter::once(&manifest["config"])
+        .chain(layers)
+        .map(|descriptor| {
+            let hash = crate::oci_asset::hash_hex(
+                descriptor["digest"]
+                    .as_str()
+                    .context("missing descriptor digest")?,
+            )?;
+            let size = descriptor["size"]
+                .as_u64()
+                .context("missing descriptor size")?;
+            let mime = descriptor["mediaType"]
+                .as_str()
+                .context("missing descriptor MIME")?;
+            let matches: Vec<_> = assets.iter().filter(|a| a.sha256 == hash).collect();
+            let asset = *matches
+                .first()
+                .context("release has no asset for OCI descriptor")?;
+            if matches.iter().any(|a| a.size != size || a.mime != mime) {
+                bail!("software asset differs from OCI descriptor");
+            }
+            Ok(asset)
+        })
+        .collect()
 }
 
 /// Inspect the signed manifest and its explicitly located config, without layers.
 /// None retains the legacy registry/local-layout transport.
-pub fn verify_with_assets(location: &Location, pin: Option<&str>, assets: Option<&[crate::oci_asset::BlobAsset]>) -> Result<VerifyReport> {
-    let Some(assets) = assets else { return verify(location, pin); };
+pub fn verify_with_assets(
+    location: &Location,
+    pin: Option<&str>,
+    assets: Option<&[crate::oci_asset::BlobAsset]>,
+) -> Result<VerifyReport> {
+    let Some(assets) = assets else {
+        return verify(location, pin);
+    };
     let (bytes, digest) = asset_manifest(location, pin)?;
     let descriptors = asset_descriptors(&bytes, assets)?;
     let config = descriptors[0];
     let config_bytes = read_body(asset_response(&config.url)?.into_reader(), &config.url)?;
-    check_pin(Some(&format!("sha256:{}", config.sha256)), &sha256_digest(&config_bytes))?;
-    if config_bytes.len() as u64 != config.size { bail!("config size differs from asset"); }
+    check_pin(
+        Some(&format!("sha256:{}", config.sha256)),
+        &sha256_digest(&config_bytes),
+    )?;
+    if config_bytes.len() as u64 != config.size {
+        bail!("config size differs from asset");
+    }
     let mut report = report_from_manifest(&bytes, &digest)?;
     report.manifest_size = bytes.len() as u64;
     apply_config_labels(&config_bytes, &mut report);
@@ -1408,8 +1605,15 @@ pub fn verify_with_assets(location: &Location, pin: Option<&str>, assets: Option
 }
 
 /// Materialize only the blobs referenced by the verified manifest.
-pub fn download_layout_with_assets(location: &Location, pin: Option<&str>, dest: &Path, assets: Option<&[crate::oci_asset::BlobAsset]>) -> Result<String> {
-    let Some(assets) = assets else { return download_layout(location, pin, dest); };
+pub fn download_layout_with_assets(
+    location: &Location,
+    pin: Option<&str>,
+    dest: &Path,
+    assets: Option<&[crate::oci_asset::BlobAsset]>,
+) -> Result<String> {
+    let Some(assets) = assets else {
+        return download_layout(location, pin, dest);
+    };
     let (bytes, digest) = asset_manifest(location, pin)?;
     let descriptors = asset_descriptors(&bytes, assets)?;
     let staging = dest.with_extension("part");
@@ -1420,7 +1624,12 @@ pub fn download_layout_with_assets(location: &Location, pin: Option<&str>, dest:
         std::fs::write(blobs.join(crate::oci_asset::hash_hex(&digest)?), &bytes)?;
         for asset in descriptors {
             let blob_digest = format!("sha256:{}", asset.sha256);
-            save_blob(asset_response(&asset.url)?, &asset.url, &blob_digest, &blobs)?;
+            save_blob(
+                asset_response(&asset.url)?,
+                &asset.url,
+                &blob_digest,
+                &blobs,
+            )?;
             if std::fs::metadata(blobs.join(&asset.sha256))?.len() != asset.size {
                 bail!("downloaded blob size differs from descriptor");
             }
@@ -1429,10 +1638,15 @@ pub fn download_layout_with_assets(location: &Location, pin: Option<&str>, dest:
         let index = serde_json::json!({"schemaVersion":2,"manifests":[{
             "mediaType":parsed["mediaType"],"digest":digest,"size":bytes.len()}]});
         std::fs::write(staging.join("index.json"), serde_json::to_vec(&index)?)?;
-        std::fs::write(staging.join("oci-layout"), br#"{"imageLayoutVersion":"1.0.0"}"#)?;
+        std::fs::write(
+            staging.join("oci-layout"),
+            br#"{"imageLayoutVersion":"1.0.0"}"#,
+        )?;
         std::fs::rename(&staging, dest)?;
         Ok(digest)
     })();
-    if result.is_err() { let _ = std::fs::remove_dir_all(&staging); }
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
     result
 }

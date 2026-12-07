@@ -110,7 +110,11 @@ fn enforce_cap(dir: &Path) {
             continue;
         }
         total += meta.len();
-        entries.push((meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len(), file.path()));
+        entries.push((
+            meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+            meta.len(),
+            file.path(),
+        ));
     }
     if total <= IMAGE_CACHE_CAP {
         return;
@@ -133,7 +137,9 @@ fn enforce_cap(dir: &Path) {
 pub fn events_cache_path() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+        })?;
     Some(data.join("orchard/nostr-events.json"))
 }
 
@@ -167,10 +173,7 @@ pub fn artifact_dir(app_id: &str, digest: &str) -> PathBuf {
 pub fn artifact_file(app_id: &str, digest: &str) -> PathBuf {
     let dir = root().join("artifacts").join(app_id);
     let _ = std::fs::create_dir_all(&dir);
-    dir.join(format!(
-        "{}.flatpak",
-        digest.trim_start_matches("sha256:")
-    ))
+    dir.join(format!("{}.flatpak", digest.trim_start_matches("sha256:")))
 }
 
 /// Drop every artifact entry for an app id except the newest (by

@@ -70,18 +70,24 @@ fn tag(name: &str, value: &str) -> Tag {
 }
 
 fn optional_tag(name: &str, value: &Option<String>) -> Option<Tag> {
-    value.as_deref().filter(|v| !v.is_empty()).map(|v| tag(name, v))
+    value
+        .as_deref()
+        .filter(|v| !v.is_empty())
+        .map(|v| tag(name, v))
 }
 
 pub fn sign_listing(keys: &Keys, listing: &Listing) -> Result<Event> {
-    let builder = EventBuilder::new(Kind::Custom(crate::KIND_APP as u16), listing.description.as_deref().unwrap_or(""))
-        .tag(tag("d", &listing.app_id))
-        .tag(tag("name", &listing.name))
-        .tag(tag("summary", &listing.summary))
-        .tag_maybe(optional_tag("icon", &listing.icon))
-        .tag_maybe(optional_tag("license", &listing.license))
-        .tag_maybe(optional_tag("repository", &listing.repository))
-        .tag_maybe(optional_tag("url", &listing.homepage));
+    let builder = EventBuilder::new(
+        Kind::Custom(crate::KIND_APP as u16),
+        listing.description.as_deref().unwrap_or(""),
+    )
+    .tag(tag("d", &listing.app_id))
+    .tag(tag("name", &listing.name))
+    .tag(tag("summary", &listing.summary))
+    .tag_maybe(optional_tag("icon", &listing.icon))
+    .tag_maybe(optional_tag("license", &listing.license))
+    .tag_maybe(optional_tag("repository", &listing.repository))
+    .tag_maybe(optional_tag("url", &listing.homepage));
     let builder = listing
         .categories
         .iter()
@@ -103,48 +109,71 @@ pub fn sign_asset(keys: &Keys, asset: &Asset) -> Result<Event> {
 
 /// Add a registry location understood by Orchard v0.2.0 to a manifest asset.
 /// Both locations must identify the same manifest digest.
-pub fn sign_asset_with_legacy_location(keys: &Keys, asset: &Asset, legacy: Option<&str>) -> Result<Event> {
+pub fn sign_asset_with_legacy_location(
+    keys: &Keys,
+    asset: &Asset,
+    legacy: Option<&str>,
+) -> Result<Event> {
     if let Some(location) = legacy {
         if asset.mime != orchard_core::oci_asset::MIME {
             anyhow::bail!("only manifest assets can carry a legacy OCI location");
         }
         match orchard_core::oci::Location::parse(location)? {
-            orchard_core::oci::Location::Registry { digest: Some(digest), .. }
-                if orchard_core::oci_asset::hash_hex(&digest)? == asset.digest => {},
+            orchard_core::oci::Location::Registry {
+                digest: Some(digest),
+                ..
+            } if orchard_core::oci_asset::hash_hex(&digest)? == asset.digest => {}
             _ => anyhow::bail!("legacy OCI location must pin the same manifest digest"),
         }
     }
-    if asset.digest.len() != 64 { anyhow::bail!("asset hash must be bare SHA-256 hex"); }
+    if asset.digest.len() != 64 {
+        anyhow::bail!("asset hash must be bare SHA-256 hex");
+    }
     orchard_core::oci_asset::hash_hex(&asset.digest)?;
     if !(asset.url.starts_with("https://") || asset.url.starts_with("http://")) {
         anyhow::bail!("asset URL must use HTTP or HTTPS");
     }
-    Ok(EventBuilder::new(Kind::Custom(crate::KIND_ASSET as u16), "")
-        .tag(tag("i", &asset.app_id))
-        .tag(tag("x", &asset.digest))
-        .tag(tag("version", &asset.version))
-        .tag(tag("f", &asset.platform))
-        .tag(tag("m", &asset.mime))
-        .tag(tag("T", orchard_core::oci_asset::PACKAGE))
-        .tag(tag("url", &asset.url))
-        .tag(tag("size", &asset.size.to_string()))
-        .tag(tag("filename", &asset.filename))
-        .tag_maybe(legacy.map(|location| tag("oci", location)))
-        .finalize(keys)?)
+    Ok(
+        EventBuilder::new(Kind::Custom(crate::KIND_ASSET as u16), "")
+            .tag(tag("i", &asset.app_id))
+            .tag(tag("x", &asset.digest))
+            .tag(tag("version", &asset.version))
+            .tag(tag("f", &asset.platform))
+            .tag(tag("m", &asset.mime))
+            .tag(tag("T", orchard_core::oci_asset::PACKAGE))
+            .tag(tag("url", &asset.url))
+            .tag(tag("size", &asset.size.to_string()))
+            .tag(tag("filename", &asset.filename))
+            .tag_maybe(legacy.map(|location| tag("oci", location)))
+            .finalize(keys)?,
+    )
 }
 
 pub fn sign_release(keys: &Keys, release: &Release) -> Result<Event> {
-    if release.asset_ids.is_empty() { anyhow::bail!("release requires assets"); }
-    let coordinate = format!("{}:{}:{}", crate::KIND_APP, keys.get_public_key()?, release.app_id);
+    if release.asset_ids.is_empty() {
+        anyhow::bail!("release requires assets");
+    }
+    let coordinate = format!(
+        "{}:{}:{}",
+        crate::KIND_APP,
+        keys.get_public_key()?,
+        release.app_id
+    );
     let mut builder = EventBuilder::new(
-        Kind::Custom(crate::KIND_RELEASE as u16), release.notes.as_deref().unwrap_or(""))
-        .tag(tag("d", &format!("{}@{}", release.app_id, release.version)))
-        .tag(tag("a", &coordinate))
-        .tag(tag("i", &release.app_id))
-        .tag(tag("version", &release.version))
-        .tag(tag("c", &release.channel));
-    for platform in &release.platforms { builder = builder.tag(tag("f", platform)); }
-    for id in &release.asset_ids { builder = builder.tag(tag("e", id)); }
+        Kind::Custom(crate::KIND_RELEASE as u16),
+        release.notes.as_deref().unwrap_or(""),
+    )
+    .tag(tag("d", &format!("{}@{}", release.app_id, release.version)))
+    .tag(tag("a", &coordinate))
+    .tag(tag("i", &release.app_id))
+    .tag(tag("version", &release.version))
+    .tag(tag("c", &release.channel));
+    for platform in &release.platforms {
+        builder = builder.tag(tag("f", platform));
+    }
+    for id in &release.asset_ids {
+        builder = builder.tag(tag("e", id));
+    }
     Ok(builder.finalize(keys)?)
 }
 
@@ -165,8 +194,11 @@ pub fn sign_profile_raw(keys: &Keys, raw_metadata: &str) -> Result<Event> {
 }
 
 pub fn sign_review(keys: &Keys, review: &Review) -> Result<Event> {
-    let builder = EventBuilder::new(Kind::Custom(crate::KIND_REVIEW as u16), review.content.as_str())
-        .tag(tag("d", &review.app_id));
+    let builder = EventBuilder::new(
+        Kind::Custom(crate::KIND_REVIEW as u16),
+        review.content.as_str(),
+    )
+    .tag(tag("d", &review.app_id));
     let builder = match review.rating {
         // one decimal keeps ratings uniform across publishers of reviews
         Some(value) => builder.tag(tag("rating", &format!("{value:.1}"))),
@@ -183,10 +215,17 @@ mod tests {
     fn transition_tags_only_name_the_same_manifest() {
         let keys = Keys::generate();
         let mut asset = Asset {
-            app_id: "com.example.Transition".into(), version: "1".into(),
-            platform: "linux-x86_64".into(), digest: "a".repeat(64),
-            url: format!("https://ghcr.io/v2/example/app/manifests/sha256:{}", "a".repeat(64)),
-            size: 42, filename: "app.manifest.json".into(), mime: orchard_core::oci_asset::MIME.into(),
+            app_id: "com.example.Transition".into(),
+            version: "1".into(),
+            platform: "linux-x86_64".into(),
+            digest: "a".repeat(64),
+            url: format!(
+                "https://ghcr.io/v2/example/app/manifests/sha256:{}",
+                "a".repeat(64)
+            ),
+            size: 42,
+            filename: "app.manifest.json".into(),
+            mime: orchard_core::oci_asset::MIME.into(),
         };
         let legacy = format!("docker://ghcr.io/example/app@sha256:{}", asset.digest);
         let event = sign_asset_with_legacy_location(&keys, &asset, Some(&legacy)).unwrap();
@@ -194,9 +233,23 @@ mod tests {
         assert_eq!(parts.tag("oci").as_deref(), Some(legacy.as_str()));
         assert_eq!(parts.tag("url").as_deref(), Some(asset.url.as_str()));
         assert_eq!(parts.tag("x").as_deref(), Some(asset.digest.as_str()));
-        assert!(crate::Parts::parse(&sign_asset(&keys, &asset).unwrap()).unwrap().tag("oci").is_none());
-        assert!(sign_asset_with_legacy_location(&keys, &asset,
-            Some(&format!("docker://ghcr.io/example/app@sha256:{}", "b".repeat(64)))).is_err());
+        assert!(
+            crate::Parts::parse(&sign_asset(&keys, &asset).unwrap())
+                .unwrap()
+                .tag("oci")
+                .is_none()
+        );
+        assert!(
+            sign_asset_with_legacy_location(
+                &keys,
+                &asset,
+                Some(&format!(
+                    "docker://ghcr.io/example/app@sha256:{}",
+                    "b".repeat(64)
+                ))
+            )
+            .is_err()
+        );
         asset.mime = "application/vnd.oci.image.config.v1+json".into();
         assert!(sign_asset_with_legacy_location(&keys, &asset, Some(&legacy)).is_err());
     }
@@ -207,18 +260,26 @@ mod tests {
     #[test]
     fn legacy_oci_asset_tags_match_v020_contract() {
         let keys = Keys::generate();
-        let expected: serde_json::Value = serde_json::from_str(include_str!(
-            "../tests/fixtures/legacy-oci-asset-tags.json"
-        )).unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/legacy-oci-asset-tags.json"))
+                .unwrap();
         let hash = "a".repeat(64);
         let legacy = format!("docker://https://ghcr.io/example/app@sha256:{hash}");
-        let event = sign_asset_with_legacy_location(&keys, &Asset {
-            app_id: "com.example.Transition".into(), version: "1".into(),
-            platform: "linux-x86_64".into(), digest: hash.clone(),
-            url: format!("https://ghcr.io/v2/example/app/manifests/sha256:{hash}"),
-            size: 42, filename: "app.manifest.json".into(),
-            mime: orchard_core::oci_asset::MIME.into(),
-        }, Some(&legacy)).unwrap();
+        let event = sign_asset_with_legacy_location(
+            &keys,
+            &Asset {
+                app_id: "com.example.Transition".into(),
+                version: "1".into(),
+                platform: "linux-x86_64".into(),
+                digest: hash.clone(),
+                url: format!("https://ghcr.io/v2/example/app/manifests/sha256:{hash}"),
+                size: 42,
+                filename: "app.manifest.json".into(),
+                mime: orchard_core::oci_asset::MIME.into(),
+            },
+            Some(&legacy),
+        )
+        .unwrap();
         event.verify().unwrap();
         let json: serde_json::Value = serde_json::from_str(&event.as_json()).unwrap();
         assert_eq!(json["kind"], 3063);
@@ -279,7 +340,10 @@ mod tests {
         .unwrap();
         let parts = crate::Parts::parse(&release).unwrap();
         assert_eq!(parts.tag("d").as_deref(), Some("com.example.Hello@1.0.0"));
-        assert_eq!(parts.tag("a").unwrap(), format!("32267:{}:com.example.Hello", keys.get_public_key().unwrap()));
+        assert_eq!(
+            parts.tag("a").unwrap(),
+            format!("32267:{}:com.example.Hello", keys.get_public_key().unwrap())
+        );
         let asset_parts = crate::Parts::parse(&asset).unwrap();
         assert_eq!(asset_parts.tag("x").unwrap().len(), 64);
         assert_eq!(asset_parts.tag("T").as_deref(), Some("flatpak-oci"));
@@ -297,7 +361,10 @@ mod tests {
         assert_eq!(app.description.as_deref(), Some("Long description."));
         assert_eq!(
             app.screenshots,
-            ["https://example.com/shot1.png", "https://example.com/shot2.png"]
+            [
+                "https://example.com/shot1.png",
+                "https://example.com/shot2.png"
+            ]
         );
     }
 
@@ -352,7 +419,10 @@ mod tests {
         feed.absorb(newer).unwrap();
 
         let reviews = feed.reviews().reviews;
-        let hello: Vec<_> = reviews.iter().filter(|r| r.app_id == "com.example.Hello").collect();
+        let hello: Vec<_> = reviews
+            .iter()
+            .filter(|r| r.app_id == "com.example.Hello")
+            .collect();
         assert_eq!(hello.len(), 2, "one per identity, edits replace");
         // newest first within the app
         assert_eq!(hello[0].content, "Updated.");
@@ -370,8 +440,17 @@ mod tests {
     fn reviews_carry_profile_names() {
         let keys = Keys::generate();
         let mut feed = crate::Feed::new();
-        feed.absorb(sign_profile(&keys, &Profile { name: Some("Alice".into()), nip05: None }).unwrap())
-            .unwrap();
+        feed.absorb(
+            sign_profile(
+                &keys,
+                &Profile {
+                    name: Some("Alice".into()),
+                    nip05: None,
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
         feed.absorb(
             sign_review(
                 &keys,
@@ -387,6 +466,9 @@ mod tests {
         let reviews = feed.reviews().reviews;
         assert_eq!(reviews.len(), 1);
         assert_eq!(reviews[0].name.as_deref(), Some("Alice"));
-        assert_eq!(reviews[0].pubkey, keys.get_public_key().unwrap().to_string());
+        assert_eq!(
+            reviews[0].pubkey,
+            keys.get_public_key().unwrap().to_string()
+        );
     }
 }

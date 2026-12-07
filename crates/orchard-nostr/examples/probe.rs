@@ -17,20 +17,26 @@ fn main() {
     let (mut socket, _response) = tungstenite::connect(url).expect("connect");
     socket
         .send(tungstenite::Message::text(
-            serde_json::json!(["REQ", "probe", serde_json::from_str::<serde_json::Value>(&filter).expect("filter json")])
-                .to_string(),
+            serde_json::json!([
+                "REQ",
+                "probe",
+                serde_json::from_str::<serde_json::Value>(&filter).expect("filter json")
+            ])
+            .to_string(),
         ))
         .expect("send");
-    let reader = std::thread::spawn(move || loop {
-        match socket.read() {
-            Ok(tungstenite::Message::Text(text)) => {
-                println!("{text}");
-                std::io::stdout().flush().ok();
-            }
-            Ok(_) => {}
-            Err(err) => {
-                eprintln!("read: {err}");
-                break;
+    let reader = std::thread::spawn(move || {
+        loop {
+            match socket.read() {
+                Ok(tungstenite::Message::Text(text)) => {
+                    println!("{text}");
+                    std::io::stdout().flush().ok();
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    eprintln!("read: {err}");
+                    break;
+                }
             }
         }
     });

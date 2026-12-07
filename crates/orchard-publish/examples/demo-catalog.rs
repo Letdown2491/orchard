@@ -16,7 +16,7 @@
 //! indexd absorbs them on the next launch, no relay needed. The relay
 //! path stays the real one for production.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use nostr::prelude::*;
 use orchard_nostr::{Feed, KIND_APP, KIND_ASSET, KIND_RELEASE};
 use serde::Deserialize;
@@ -62,8 +62,7 @@ fn main() -> Result<()> {
         format!("sha256:{digest}")
     };
 
-    let manifest: Manifest =
-        toml::from_str(&std::fs::read_to_string(&manifest_path)?)?;
+    let manifest: Manifest = toml::from_str(&std::fs::read_to_string(&manifest_path)?)?;
     let app_id = manifest.app.id.clone();
     let arch = manifest
         .release
@@ -74,8 +73,7 @@ fn main() -> Result<()> {
 
     // the location ships as an absolute path: the GUI may run from
     // anywhere
-    let layout =
-        std::fs::canonicalize(PathBuf::from("target/publish").join(&app_id))?;
+    let layout = std::fs::canonicalize(PathBuf::from("target/publish").join(&app_id))?;
     let location = format!("oci:{}", layout.display());
 
     let keys = Keys::generate();

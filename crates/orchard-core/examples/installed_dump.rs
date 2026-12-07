@@ -38,9 +38,17 @@ fn main() {
         let icons_root = path.parent().unwrap().join("icons");
         let apps = orchard_core::appstream::load(&path, &icons_root).expect("parse");
         eprintln!("appstream: {} apps from {}", apps.len(), path.display());
-        for id in ["app.zen_browser.zen", "com.spotify.Client", "io.github.celluloid_player.Celluloid", "net.lutris.Lutris"] {
+        for id in [
+            "app.zen_browser.zen",
+            "com.spotify.Client",
+            "io.github.celluloid_player.Celluloid",
+            "net.lutris.Lutris",
+        ] {
             let present = apps.iter().any(|app| app.id == id);
-            eprintln!("  {id}: in catalog = {present}, installed = {}", installed.contains_key(id));
+            eprintln!(
+                "  {id}: in catalog = {present}, installed = {}",
+                installed.contains_key(id)
+            );
         }
         break;
     }

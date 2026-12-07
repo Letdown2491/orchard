@@ -12,13 +12,13 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
-use nostr::prelude::*;
+use anyhow::{Result, anyhow, bail};
 use nostr::nips::nip44;
 use nostr::nips::nip46::{
     NostrConnectMessage, NostrConnectMethod, NostrConnectRequest, NostrConnectResponse,
     ResponseResult,
 };
+use nostr::prelude::*;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
 
 /// How long a `sign_event` request may take. Human-in-the-loop: the
@@ -108,8 +108,7 @@ pub fn poll_connect(
                 let Some(secret) = result.as_deref() else {
                     return Ok(None);
                 };
-                Ok((secret == expected_secret)
-                    .then(|| (author.to_string(), secret.to_string())))
+                Ok((secret == expected_secret).then(|| (author.to_string(), secret.to_string())))
             }
             _ => Ok(None),
         })? {
@@ -281,11 +280,13 @@ mod tests {
         let mut index = 0;
         while index < bytes.len() {
             if bytes[index] == b'%' {
-                out.push(u8::from_str_radix(
-                    std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap(),
-                    16,
-                )
-                .unwrap());
+                out.push(
+                    u8::from_str_radix(
+                        std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap(),
+                        16,
+                    )
+                    .unwrap(),
+                );
                 index += 3;
             } else {
                 out.push(bytes[index]);

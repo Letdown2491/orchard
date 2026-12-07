@@ -12,17 +12,17 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, uniform_list, AnyElement, AnimationExt, ClickEvent, ClipboardItem,
-    Context, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Point,
-    Render, ScrollHandle, ScrollStrategy, ScrollWheelEvent, SharedString, Styled, StyledText,
-    TextLayout, TextRun, UniformListScrollHandle, Window,
+    AnimationExt, AnyElement, ClickEvent, ClipboardItem, Context, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement, Point, Render, ScrollHandle, ScrollStrategy,
+    ScrollWheelEvent, SharedString, Styled, StyledText, TextLayout, TextRun,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
 use orchard_core::{
-    oci, permissions, CatalogFile, ChannelPick, RemoteChannel, Risk, Source, StoreApp,
+    CatalogFile, ChannelPick, RemoteChannel, Risk, Source, StoreApp, oci, permissions,
 };
 
-use crate::ui::{self, app_icon, badge, button, Tone};
+use crate::ui::{self, Tone, app_icon, badge, button};
 
 /// Port the in-process indexd listens on. The client is the remote.
 pub const INDEXD_PORT: u16 = 7780;
@@ -210,7 +210,10 @@ enum Confirm {
         publisher: Option<String>,
     },
     /// Uninstall an installed app, at its deployed branch.
-    Remove { app_id: String, branch: Option<String> },
+    Remove {
+        app_id: String,
+        branch: Option<String>,
+    },
     /// Interrupt the running job.
     Cancel { job_key: String },
     /// Clear a settings cache: `images` or `events`.
@@ -480,7 +483,8 @@ impl StoreRoot {
             selected: None,
             selected_publisher: None,
             jobs: HashMap::new(),
-            confirm: None,            job_note: None,
+            confirm: None,
+            job_note: None,
             error_at: None,
             note_at: None,
             verified: HashMap::new(),
@@ -565,7 +569,9 @@ impl StoreRoot {
         // bar's lines are retracted once their hold lapses
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(500)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
                 if this
                     .update(cx, |this, cx| {
                         let now = Instant::now();
@@ -826,20 +832,17 @@ impl StoreRoot {
             // the remote to flatpak
             .filter(|(_, app)| match app.source {
                 Source::Reviewed => {
-                    settings.flathub_source
-                        || app.remote.as_deref() != Some(FLATHUB_REMOTE)
+                    settings.flathub_source || app.remote.as_deref() != Some(FLATHUB_REMOTE)
                 }
                 Source::Publisher => settings.orchard_source,
             })
             .filter(|(_, app)| match &self.filter {
                 Filter::All => true,
                 Filter::Reviewed => {
-                    app.source == Source::Reviewed
-                        && app.remote.as_deref() == Some(FLATHUB_REMOTE)
+                    app.source == Source::Reviewed && app.remote.as_deref() == Some(FLATHUB_REMOTE)
                 }
                 Filter::Remote(name) => {
-                    app.source == Source::Reviewed
-                        && app.remote.as_deref() == Some(name.as_str())
+                    app.source == Source::Reviewed && app.remote.as_deref() == Some(name.as_str())
                 }
                 Filter::Publisher => app.source == Source::Publisher,
                 Filter::Installed => self.is_installed(&app.app_id),
@@ -878,8 +881,7 @@ impl StoreRoot {
     /// apps).
     fn find_app(&self, app_id: &str) -> Option<&StoreApp> {
         self.apps.iter().find(|app| {
-            app.app_id == app_id
-                && self.selected_publisher.as_deref() == app.publisher.as_deref()
+            app.app_id == app_id && self.selected_publisher.as_deref() == app.publisher.as_deref()
         })
     }
 
@@ -897,7 +899,12 @@ impl StoreRoot {
             .cloned()
             .unwrap_or_else(|| RemoteChannel {
                 remote: name.to_string(),
-                title: (if name == FLATHUB_REMOTE { "Flathub" } else { name }).to_string(),
+                title: (if name == FLATHUB_REMOTE {
+                    "Flathub"
+                } else {
+                    name
+                })
+                .to_string(),
                 user_scope: false,
             })
     }
@@ -965,7 +972,8 @@ impl StoreRoot {
     /// underneath; Escape returns to it.
     fn open_collection(&mut self, page: CollectionPage, cx: &mut Context<Self>) {
         self.collection_view = Some(page);
-        self.collection_scroll.set_offset(Point::new(px(0.), px(0.)));
+        self.collection_scroll
+            .set_offset(Point::new(px(0.), px(0.)));
         cx.notify();
     }
 
@@ -1219,11 +1227,7 @@ impl StoreRoot {
         if !verdict.verified {
             return None;
         }
-        match self
-            .profiles
-            .get(pubkey)
-            .and_then(|p| p.nip05.as_deref())
-        {
+        match self.profiles.get(pubkey).and_then(|p| p.nip05.as_deref()) {
             Some(claim) if claim == verdict.claim => Some(verdict.claim.clone()),
             _ => None,
         }
@@ -1248,9 +1252,7 @@ impl StoreRoot {
             .filter_map(|app| app.repository.clone())
             .collect();
         for repo in repos {
-            if self.repo_proofs.contains_key(&repo)
-                || self.repo_proof_fetching.contains(&repo)
-            {
+            if self.repo_proofs.contains_key(&repo) || self.repo_proof_fetching.contains(&repo) {
                 continue;
             }
             let Some(url) = proof_url(&repo) else {
@@ -1385,7 +1387,14 @@ impl StoreRoot {
             cx.notify();
             return;
         }
-        self.run_digest_check(key.to_string(), location, pinned, app_id.to_string(), publisher, cx);
+        self.run_digest_check(
+            key.to_string(),
+            location,
+            pinned,
+            app_id.to_string(),
+            publisher,
+            cx,
+        );
     }
 
     /// The bundle verify plus the header merge its callers would
@@ -1411,7 +1420,8 @@ impl StoreRoot {
     /// and, with a location and pin present, on disk (a checked pin is
     /// a fact that cannot rot, so the cache never expires); Err records
     /// the failure for the page.
-    fn run_digest_check(        &mut self,
+    fn run_digest_check(
+        &mut self,
         key: String,
         location_text: Option<String>,
         pinned: Option<String>,
@@ -1432,7 +1442,10 @@ impl StoreRoot {
                 return;
             }
         };
-        let assets = self.apps.iter().find(|app| app.app_id == app_id && app.publisher == publisher)
+        let assets = self
+            .apps
+            .iter()
+            .find(|app| app.app_id == app_id && app.publisher == publisher)
             .and_then(|app| app.oci_assets.clone());
         let cache_key = pinned
             .as_deref()
@@ -1446,29 +1459,30 @@ impl StoreRoot {
             // twice, so an uncached bundle records no verdict and no
             // error and the page keeps its neutral note.
             let bundle = match (&location, pinned.as_deref()) {
-                (oci::Location::Https { url }, Some(pin)) if assets.is_none() => Some((
-                    url.clone(),
-                    crate::cache::artifact_file(&app_id, pin),
-                )),
+                (oci::Location::Https { url }, Some(pin)) if assets.is_none() => {
+                    Some((url.clone(), crate::cache::artifact_file(&app_id, pin)))
+                }
                 _ => None,
             };
             let report = match bundle {
-                Some((url, file)) if file.is_file() => cx
-                    .background_executor()
-                    .spawn(async move {
-                        Self::verify_bundle_report(url, pinned.clone(), file)
-                    })
-                    .await,
+                Some((url, file)) if file.is_file() => {
+                    cx.background_executor()
+                        .spawn(async move { Self::verify_bundle_report(url, pinned.clone(), file) })
+                        .await
+                }
                 Some(_) => {
                     let _ = this.update(cx, |this, _cx| {
                         this.publisher_fetching.remove(&key);
                     });
                     return;
                 }
-                None => cx
-                    .background_executor()
-                    .spawn(async move { oci::verify_with_assets(&location, pinned.as_deref(), assets.as_deref()) })
-                    .await,
+                None => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            oci::verify_with_assets(&location, pinned.as_deref(), assets.as_deref())
+                        })
+                        .await
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 this.publisher_fetching.remove(&key);
@@ -1479,9 +1493,11 @@ impl StoreRoot {
                             this.verified_pins.insert(cache_key, report.digest.clone());
                             save_digest_cache_at(&digest_cache_path(), &this.verified_pins);
                         }
-                        if let Some(app) = this.apps.iter_mut().find(|a| {
-                            a.app_id == app_id && a.publisher == publisher
-                        }) {
+                        if let Some(app) = this
+                            .apps
+                            .iter_mut()
+                            .find(|a| a.app_id == app_id && a.publisher == publisher)
+                        {
                             if app.metadata.is_none() {
                                 app.metadata = report.metadata.clone();
                             }
@@ -1498,8 +1514,7 @@ impl StoreRoot {
                         // the pin did not match or the artifact is
                         // unreadable: show it on the page, and the next
                         // session tries again
-                        this.verify_errors
-                            .insert(key.clone(), format!("{err:#}"));
+                        this.verify_errors.insert(key.clone(), format!("{err:#}"));
                     }
                 }
                 cx.notify();
@@ -1818,41 +1833,45 @@ impl StoreRoot {
 
         // the poll loop: while the modal shows the QR, listen for the
         // signer's connect response; pairing completes from here
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(1200))
-                .await;
-            let waiting = this
-                .update(cx, |this, _| {
-                    this.signin_modal && this.connect.is_some() && this.pending_reviewer.is_none()
-                })
-                .unwrap_or(false);
-            if !waiting {
-                break;
-            }
-            let answer = cx
-                .background_executor()
-                .spawn({
-                    let relay = relay.clone();
-                    let keys = keys.clone();
-                    let secret = secret.clone();
-                    async move {
-                        orchard_nostr::connect::poll_connect(
-                            &relay,
-                            &keys,
-                            &secret,
-                            std::time::Duration::from_millis(1500),
-                        )
-                    }
-                })
-                .await;
-            // a signer's answer, or nothing yet: poll again; relay
-            // hiccups retry the same way until the modal closes
-            if let Ok(Some((signer_pubkey, secret))) = answer {
-                let _ = this.update(cx, |this, cx| {
-                    this.pairing_connected(signer_pubkey, secret, cx);
-                });
-                break;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1200))
+                    .await;
+                let waiting = this
+                    .update(cx, |this, _| {
+                        this.signin_modal
+                            && this.connect.is_some()
+                            && this.pending_reviewer.is_none()
+                    })
+                    .unwrap_or(false);
+                if !waiting {
+                    break;
+                }
+                let answer = cx
+                    .background_executor()
+                    .spawn({
+                        let relay = relay.clone();
+                        let keys = keys.clone();
+                        let secret = secret.clone();
+                        async move {
+                            orchard_nostr::connect::poll_connect(
+                                &relay,
+                                &keys,
+                                &secret,
+                                std::time::Duration::from_millis(1500),
+                            )
+                        }
+                    })
+                    .await;
+                // a signer's answer, or nothing yet: poll again; relay
+                // hiccups retry the same way until the modal closes
+                if let Ok(Some((signer_pubkey, secret))) = answer {
+                    let _ = this.update(cx, |this, cx| {
+                        this.pairing_connected(signer_pubkey, secret, cx);
+                    });
+                    break;
+                }
             }
         })
         .detach();
@@ -2099,7 +2118,11 @@ impl StoreRoot {
     /// The required relay is pinned: a file list that omits it still
     /// shows it first, so the display matches what the client reads.
     /// An empty list stays empty: it means the built-in set.
-    fn relay_urls_for(&self, target: RelayTarget, settings: &orchard_core::Settings) -> Vec<String> {
+    fn relay_urls_for(
+        &self,
+        target: RelayTarget,
+        settings: &orchard_core::Settings,
+    ) -> Vec<String> {
         let list = match target {
             RelayTarget::Events => settings.event_relays.clone(),
             RelayTarget::Social => settings.social_relays.clone(),
@@ -2174,9 +2197,7 @@ impl StoreRoot {
         if display.is_empty() {
             display = orchard_nostr::relay::relay_urls(None);
         }
-        if display.get(index).map(String::as_str)
-            == Some(orchard_nostr::relay::REQUIRED_RELAY)
-        {
+        if display.get(index).map(String::as_str) == Some(orchard_nostr::relay::REQUIRED_RELAY) {
             return;
         }
         self.edit_settings(
@@ -2250,14 +2271,13 @@ impl StoreRoot {
                     self.relay_cursor = cursor;
                 }
             }
-            "delete"
-                if self.relay_cursor < len => {
-                    let mut end = self.relay_cursor + 1;
-                    while end < len && !self.relay_draft.is_char_boundary(end) {
-                        end += 1;
-                    }
-                    self.relay_draft.replace_range(self.relay_cursor..end, "");
+            "delete" if self.relay_cursor < len => {
+                let mut end = self.relay_cursor + 1;
+                while end < len && !self.relay_draft.is_char_boundary(end) {
+                    end += 1;
                 }
+                self.relay_draft.replace_range(self.relay_cursor..end, "");
+            }
             _ => {}
         }
         self.relay_anchor = None;
@@ -2291,7 +2311,10 @@ impl StoreRoot {
                     (self.relay_cursor, anchor)
                 };
                 self.relay_anchor = None;
-                (start.min(self.relay_draft.len()), end.min(self.relay_draft.len()))
+                (
+                    start.min(self.relay_draft.len()),
+                    end.min(self.relay_draft.len()),
+                )
             }
             None => (self.relay_cursor, self.relay_cursor),
         };
@@ -2349,7 +2372,6 @@ impl StoreRoot {
         );
     }
 
-
     /// Start a background fetch for each not-yet-cached url. Results
     /// land in `fetched` and notify.
     fn ensure_fetched(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
@@ -2396,8 +2418,7 @@ impl StoreRoot {
             .apps
             .iter()
             .find(|a| {
-                a.app_id == app_id
-                    && a.publisher.as_deref() == self.selected_publisher.as_deref()
+                a.app_id == app_id && a.publisher.as_deref() == self.selected_publisher.as_deref()
             })
             .cloned()
         else {
@@ -2458,8 +2479,7 @@ impl StoreRoot {
             .apps
             .iter()
             .find(|a| {
-                a.app_id == app_id
-                    && a.publisher.as_deref() == self.selected_publisher.as_deref()
+                a.app_id == app_id && a.publisher.as_deref() == self.selected_publisher.as_deref()
             })
             .cloned()
         else {
@@ -2467,7 +2487,8 @@ impl StoreRoot {
         };
         match app.source {
             Source::Reviewed => {
-                self.jobs.insert(app.app_id.clone(), Job::new(JobState::Updating));
+                self.jobs
+                    .insert(app.app_id.clone(), Job::new(JobState::Updating));
                 let channel = self.channel_for(app.remote.as_deref());
                 let cmd = orchard_flatpak::update_ref(
                     channel_scope(&channel),
@@ -2500,11 +2521,9 @@ impl StoreRoot {
         // the status line's "from": the registry host the parsed
         // location carries, or nothing for a local layout
         let place = match &location {
-            oci::Location::Registry { registry, .. } => registry
-                .split('/')
-                .next()
-                .unwrap_or_default()
-                .to_string(),
+            oci::Location::Registry { registry, .. } => {
+                registry.split('/').next().unwrap_or_default().to_string()
+            }
             // a bundle's host: the "from" on the status line
             oci::Location::Https { url } => url
                 .trim_start_matches("https://")
@@ -3071,10 +3090,15 @@ impl StoreRoot {
     fn open(&mut self, app_id: &str, branch: Option<&str>, cx: &mut Context<Self>) {
         // no branch named: launch the first deployment (rows do not
         // track which channel the user deployed)
-        let branch = branch
-            .map(str::to_string)
-            .or_else(|| self.installed.get(app_id).and_then(|d| d.first().and_then(|i| i.branch.clone())));
-        if orchard_flatpak::run(app_id, branch.as_deref()).spawn().is_err() {
+        let branch = branch.map(str::to_string).or_else(|| {
+            self.installed
+                .get(app_id)
+                .and_then(|d| d.first().and_then(|i| i.branch.clone()))
+        });
+        if orchard_flatpak::run(app_id, branch.as_deref())
+            .spawn()
+            .is_err()
+        {
             self.fail(format!("failed to launch {app_id}"));
             cx.notify();
         }
@@ -3508,7 +3532,8 @@ impl StoreRoot {
                     // compose first, page second: a stray Escape does
                     // not throw the reader out of the app
                     self.composing = false;
-                }"enter" => {
+                }
+                "enter" => {
                     if !self.review_posting {
                         let app_id = self.selected.clone().unwrap_or_default();
                         self.post_review(&app_id, cx);
@@ -3553,7 +3578,10 @@ impl StoreRoot {
         // type-to-close rule when the page has no publisher key (a
         // reviewed app), and yields to it when a collection page is
         // already up.
-        if self.page_open && key == "p" && !ctrl && self.collection_view.is_none()
+        if self.page_open
+            && key == "p"
+            && !ctrl
+            && self.collection_view.is_none()
             && let Some(pubkey) = self.selected_publisher.clone().filter(|k| !k.is_empty())
         {
             self.open_collection(CollectionPage::Publisher(pubkey), cx);
@@ -3563,10 +3591,7 @@ impl StoreRoot {
 
         // ----- dropdown menus: an open menu swallows everything but
         // Escape; a click away closes it through the overlay -----
-        if self.channel_menu.is_some()
-            || self.account_menu.is_some()
-            || self.sort_menu.is_some()
-        {
+        if self.channel_menu.is_some() || self.account_menu.is_some() || self.sort_menu.is_some() {
             if key == "escape" {
                 self.channel_menu = None;
                 self.account_menu = None;
@@ -3724,25 +3749,18 @@ impl StoreRoot {
                 if rows.is_empty() {
                     return;
                 }
-                let current = self
-                    .selected
-                    .as_deref()
-                    .and_then(|id| {
-                        // prefer the selected twin's own row; a publisher
-                        // may be filtered out entirely, so fall back to
-                        // the first row of the id
-                        rows.iter()
-                            .position(|&ix| {
-                                let app = &self.apps[ix];
-                                app.app_id == id
-                                    && self.selected_publisher.as_deref()
-                                        == app.publisher.as_deref()
-                            })
-                            .or_else(|| {
-                                rows.iter()
-                                    .position(|&ix| self.apps[ix].app_id == id)
-                            })
-                    });
+                let current = self.selected.as_deref().and_then(|id| {
+                    // prefer the selected twin's own row; a publisher
+                    // may be filtered out entirely, so fall back to
+                    // the first row of the id
+                    rows.iter()
+                        .position(|&ix| {
+                            let app = &self.apps[ix];
+                            app.app_id == id
+                                && self.selected_publisher.as_deref() == app.publisher.as_deref()
+                        })
+                        .or_else(|| rows.iter().position(|&ix| self.apps[ix].app_id == id))
+                });
                 let next = match (current, key) {
                     (Some(ix), "down") => (ix + 1).min(rows.len() - 1),
                     (Some(ix), "up") => ix.saturating_sub(1),
@@ -3816,7 +3834,10 @@ impl StoreRoot {
             self.search.replace_range(start - prev..start, "");
             self.cursor = start - prev;
         } else if !backspace && end < self.search.len() {
-            let next = self.search[end..].chars().next().map_or(0, |c| c.len_utf8());
+            let next = self.search[end..]
+                .chars()
+                .next()
+                .map_or(0, |c| c.len_utf8());
             self.search.replace_range(end..end + next, "");
         }
         self.anchor = None;
@@ -3900,9 +3921,10 @@ impl StoreRoot {
     /// when empty.
     fn draft_selection(&self) -> (usize, usize) {
         match self.review_anchor {
-            Some(anchor) if anchor != self.review_cursor => {
-                (anchor.min(self.review_cursor), anchor.max(self.review_cursor))
-            }
+            Some(anchor) if anchor != self.review_cursor => (
+                anchor.min(self.review_cursor),
+                anchor.max(self.review_cursor),
+            ),
             _ => (self.review_cursor, self.review_cursor),
         }
     }
@@ -4185,23 +4207,28 @@ impl StoreRoot {
         // rows entering the list earn the row badge the way a page
         // open does, so the badge is not a page-visit souvenir
         if self.filter != Filter::Publisher {
-            let digest_jobs: Vec<(String, Option<String>, Option<String>, String, Option<String>)> =
-                range
-                    .clone()
-                    .filter_map(|ix| {
-                        let app = &self.apps[*rows.get(ix)?];
-                        if app.source != Source::Publisher {
-                            return None;
-                        }
-                        Some((
-                            app_key(&app.app_id, app.publisher.as_deref()),
-                            app.location.clone(),
-                            app.pinned_digest.clone(),
-                            app.app_id.clone(),
-                            app.publisher.clone(),
-                        ))
-                    })
-                    .collect();
+            let digest_jobs: Vec<(
+                String,
+                Option<String>,
+                Option<String>,
+                String,
+                Option<String>,
+            )> = range
+                .clone()
+                .filter_map(|ix| {
+                    let app = &self.apps[*rows.get(ix)?];
+                    if app.source != Source::Publisher {
+                        return None;
+                    }
+                    Some((
+                        app_key(&app.app_id, app.publisher.as_deref()),
+                        app.location.clone(),
+                        app.pinned_digest.clone(),
+                        app.app_id.clone(),
+                        app.publisher.clone(),
+                    ))
+                })
+                .collect();
             for (key, location, pinned, app_id, publisher) in digest_jobs {
                 self.ensure_row_digest(&key, location, pinned, &app_id, publisher, cx);
             }
@@ -4231,7 +4258,10 @@ impl StoreRoot {
                 let outdated = self
                     .deployment(&app.app_id, app.branch.as_deref())
                     .is_some_and(|info| update_available(app, info));
-                let job = self.jobs.get(&app.app_id).map(|job| job.label().to_string());
+                let job = self
+                    .jobs
+                    .get(&app.app_id)
+                    .map(|job| job.label().to_string());
                 let verified_digest = self.verified.get(&row_key).cloned();
                 let row_update_id = app_id.clone();
                 // one publisher clone per closure: two move closures
@@ -4262,14 +4292,13 @@ impl StoreRoot {
                         // about THIS row, not the first same-id row
                         this.selected_publisher = click_publisher.clone();
                         this.open_page(&app_id, cx);
-                    }))                    .child(app_icon(
-                        app.icon_path
-                            .as_deref()
-                            .or_else(|| {
-                                app.icon_url.as_deref().and_then(|url| {
-                                    self.fetched.get(url).and_then(|f| f.as_deref())
-                                })
-                            }),
+                    }))
+                    .child(app_icon(
+                        app.icon_path.as_deref().or_else(|| {
+                            app.icon_url
+                                .as_deref()
+                                .and_then(|url| self.fetched.get(url).and_then(|f| f.as_deref()))
+                        }),
                         &app.name,
                         40.,
                     ))
@@ -4295,7 +4324,9 @@ impl StoreRoot {
                                             .child(app.name.clone()),
                                     )
                                     .child(match app.source {
-                                        Source::Reviewed => badge(&self.reviewed_badge(app), ui::text_dim()),
+                                        Source::Reviewed => {
+                                            badge(&self.reviewed_badge(app), ui::text_dim())
+                                        }
                                         Source::Publisher => badge("Orchard", ui::accent()),
                                     })
                                     // channel flag: the row's default pick
@@ -4375,9 +4406,7 @@ impl StoreRoot {
                                             let who = app
                                                 .publisher
                                                 .as_deref()
-                                                .and_then(|pubkey| {
-                                                    self.profiles.get(pubkey)
-                                                })
+                                                .and_then(|pubkey| self.profiles.get(pubkey))
                                                 .and_then(|p| p.name.clone())
                                                 .unwrap_or_else(|| {
                                                     short_npub(
@@ -4403,9 +4432,7 @@ impl StoreRoot {
                                                             "row-by-{action_id}-{key}"
                                                         )))
                                                         .cursor_pointer()
-                                                        .hover(|style| {
-                                                            style.text_color(ui::text())
-                                                        })
+                                                        .hover(|style| style.text_color(ui::text()))
                                                         .on_click(cx.listener(
                                                             move |this, _e: &ClickEvent, _w, cx| {
                                                                 cx.stop_propagation();
@@ -4435,11 +4462,8 @@ impl StoreRoot {
                             ),
                     )
                     .child(match job {
-                        Some(label) => badge(
-                            &label,
-                            ui::risk_color(orchard_core::Risk::Medium),
-                        )
-                        .into_any_element(),
+                        Some(label) => badge(&label, ui::risk_color(orchard_core::Risk::Medium))
+                            .into_any_element(),
                         None if is_installed => {
                             // remove is not on the card: a destructive
                             // action belongs on the app page, not
@@ -4452,16 +4476,23 @@ impl StoreRoot {
                                 // button carries the signal itself,
                                 // and a key change is named in the
                                 // confirm modal
-                                .child(ui::small_button(
-                                    format!("row-open-{action_id}-{}", row_publisher.as_deref().unwrap_or("")),
-                                    Some("icons/play.svg"),
-                                    "Open",
-                                    Tone::Accent,
+                                .child(
+                                    ui::small_button(
+                                        format!(
+                                            "row-open-{action_id}-{}",
+                                            row_publisher.as_deref().unwrap_or("")
+                                        ),
+                                        Some("icons/play.svg"),
+                                        "Open",
+                                        Tone::Accent,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _e: &ClickEvent, _w, cx| {
+                                            cx.stop_propagation();
+                                            this.open(action_id.as_str(), None, cx);
+                                        },
+                                    )),
                                 )
-                                .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                                    cx.stop_propagation();
-                                    this.open(action_id.as_str(), None, cx);
-                                })))
                                 .when(outdated, |slot| {
                                     let update_id = row_update_id.clone();
                                     let update_publisher = row_publisher.clone();
@@ -4475,18 +4506,17 @@ impl StoreRoot {
                                             "Update",
                                             Tone::Warn,
                                         )
-                                        .on_click(cx.listener(
-                                            move |this, _e: &ClickEvent, _w, cx| {
+                                        .on_click(
+                                            cx.listener(move |this, _e: &ClickEvent, _w, cx| {
                                                 cx.stop_propagation();
-                                                this.selected_publisher =
-                                                    update_publisher.clone();
+                                                this.selected_publisher = update_publisher.clone();
                                                 this.confirm = Some(Confirm::Update {
                                                     app_id: update_id.clone(),
                                                     publisher: update_publisher.clone(),
                                                 });
                                                 cx.notify();
-                                            },
-                                        )),
+                                            }),
+                                        ),
                                     )
                                 })
                                 .into_any_element()
@@ -4521,17 +4551,19 @@ impl StoreRoot {
                                         "Install",
                                         Tone::Accent,
                                     )
-                                    .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                                        cx.stop_propagation();
-                                        // the twin this row stands for
-                                        this.selected_publisher = install_publisher.clone();
-                                        this.confirm = Some(Confirm::Install {
-                                            app_id: action_id.clone(),
-                                            publisher: install_publisher.clone(),
-                                            branch: None,
-                                        });
-                                        cx.notify();
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _e: &ClickEvent, _w, cx| {
+                                            cx.stop_propagation();
+                                            // the twin this row stands for
+                                            this.selected_publisher = install_publisher.clone();
+                                            this.confirm = Some(Confirm::Install {
+                                                app_id: action_id.clone(),
+                                                publisher: install_publisher.clone(),
+                                                branch: None,
+                                            });
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
                                 .into_any_element()
                         }
@@ -4545,7 +4577,12 @@ impl StoreRoot {
     /// permissions, and the install action in one scrollable view.
     /// The page is where the install decision happens, so the action
     /// bar stays pinned while the content scrolls.
-    fn render_page(&mut self, app: StoreApp, font: gpui::Font, cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(
+        &mut self,
+        app: StoreApp,
+        font: gpui::Font,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let app_id = app.app_id.clone();
         // the page's bookkeeping key: the selected twin's publisher
         // names which digest, sizes, and verify error belong here
@@ -4595,15 +4632,13 @@ impl StoreRoot {
                     .tooltip(|_window, cx| {
                         cx.new(|_| {
                             TextTooltip(
-                                "Install requires an exact match to this publisher-signed digest".into(),
+                                "Install requires an exact match to this publisher-signed digest"
+                                    .into(),
                             )
                         })
                         .into()
                     })
-                    .child(badge(
-                        &format!("digest {short}"),
-                        ui::risk_color(Risk::Low),
-                    ))
+                    .child(badge(&format!("digest {short}"), ui::risk_color(Risk::Low)))
             })
         } else {
             None
@@ -4813,15 +4848,9 @@ impl StoreRoot {
                             .and_then(|info| info.branch.clone());
                         buttons.push(
                             button("btn-open", Some("icons/play.svg"), "Open", Tone::Accent)
-                                .on_click(cx.listener(
-                                    move |this, _e: &ClickEvent, _w, cx| {
-                                        this.open(
-                                            open_id.as_str(),
-                                            open_branch.as_deref(),
-                                            cx,
-                                        );
-                                    },
-                                ))
+                                .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                                    this.open(open_id.as_str(), open_branch.as_deref(), cx);
+                                }))
                                 .into_any_element(),
                         );
                         if self
@@ -4902,11 +4931,8 @@ impl StoreRoot {
                                     MouseButton::Left,
                                     cx.listener(|this, event: &MouseDownEvent, _w, cx| {
                                         let open = this.branch_menu.is_some();
-                                        this.branch_menu = if open {
-                                            None
-                                        } else {
-                                            Some(event.position)
-                                        };
+                                        this.branch_menu =
+                                            if open { None } else { Some(event.position) };
                                         cx.stop_propagation();
                                         cx.notify();
                                     }),
@@ -4915,7 +4941,12 @@ impl StoreRoot {
                             );
                         }
                     }
-                    div().flex().items_center().gap_2().children(buttons).into_any_element()
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(buttons)
+                        .into_any_element()
                 }
             });
 
@@ -4949,70 +4980,80 @@ impl StoreRoot {
             .child(
                 // identity header: icon, names, and the actions in
                 // the top right (the old bottom bar's primary slot)
-                div().flex().items_start().gap_4().child(header_icon).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(px(ui::TEXT_SIZE_EMPHASIS + 4.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(ui::text())
-                                .child(app.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .text_size(px(ui::TEXT_SIZE))
-                                .text_color(ui::text())
-                                .child(div().child(app.app_id.clone()))
-                                .children(app.version.clone().map(|v| div().child(format!("· {v}"))))
-                                .children(app.release_date.clone().map(|date| {
-                                    // the claim reads as "updated" only
-                                    // once it is true: a pre-listed
-                                    // future release says "dated" until
-                                    // the day arrives
-                                    if &*date > orchard_core::appstream::today_iso().as_str() {
-                                        div().child(format!("· dated {date}"))
-                                    } else {
-                                        div().child(format!("· updated {date}"))
-                                    }
-                                }))
-                                .children(match self.deployment(&app_id, app.branch.as_deref()) {
-                                    // installed: the size on disk; not
-                                    // installed: what the remote would
-                                    // download (or occupy once it lands)
-                                    Some(info) => info
-                                        .size
-                                        .clone()
-                                        .map(|size| div().child(format!("· {size}"))),
-                                    None => self
-                                        .remote_sizes
-                                        .get(&page_key)
-                                        .and_then(|(download, installed)| {
-                                            download
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_4()
+                    .child(header_icon)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(ui::TEXT_SIZE_EMPHASIS + 4.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(ui::text())
+                                    .child(app.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_size(px(ui::TEXT_SIZE))
+                                    .text_color(ui::text())
+                                    .child(div().child(app.app_id.clone()))
+                                    .children(
+                                        app.version.clone().map(|v| div().child(format!("· {v}"))),
+                                    )
+                                    .children(app.release_date.clone().map(|date| {
+                                        // the claim reads as "updated" only
+                                        // once it is true: a pre-listed
+                                        // future release says "dated" until
+                                        // the day arrives
+                                        if &*date > orchard_core::appstream::today_iso().as_str() {
+                                            div().child(format!("· dated {date}"))
+                                        } else {
+                                            div().child(format!("· updated {date}"))
+                                        }
+                                    }))
+                                    .children(
+                                        match self.deployment(&app_id, app.branch.as_deref()) {
+                                            // installed: the size on disk; not
+                                            // installed: what the remote would
+                                            // download (or occupy once it lands)
+                                            Some(info) => info
+                                                .size
                                                 .clone()
-                                                .map(|size| div().child(format!("· {size}")))
-                                                .or_else(|| {
-                                                    installed.clone().map(|size| {
-                                                        div().child(format!("· {size}"))
-                                                    })
-                                                })
-                                        }),
-                                })
-                                .children(
-                                    app.license.clone().map(|l| div().child(format!("· {l}"))),
-                                ),
-                        )
-                        .child(provenance),
-                )
-                .child(page_actions),
+                                                .map(|size| div().child(format!("· {size}"))),
+                                            None => self.remote_sizes.get(&page_key).and_then(
+                                                |(download, installed)| {
+                                                    download
+                                                        .clone()
+                                                        .map(|size| {
+                                                            div().child(format!("· {size}"))
+                                                        })
+                                                        .or_else(|| {
+                                                            installed.clone().map(|size| {
+                                                                div().child(format!("· {size}"))
+                                                            })
+                                                        })
+                                                },
+                                            ),
+                                        },
+                                    )
+                                    .children(
+                                        app.license.clone().map(|l| div().child(format!("· {l}"))),
+                                    ),
+                            )
+                            .child(provenance),
+                    )
+                    .child(page_actions),
             );
 
         content = content.children(key_change_note.map(|note| {
@@ -5026,7 +5067,11 @@ impl StoreRoot {
                 .bg(ui::tint(ui::warn()))
                 .text_size(px(ui::TEXT_SIZE))
                 .text_color(ui::risk_color(Risk::Medium))
-                .child(ui::icon("icons/shield.svg", 13., ui::risk_color(Risk::Medium)))
+                .child(ui::icon(
+                    "icons/shield.svg",
+                    13.,
+                    ui::risk_color(Risk::Medium),
+                ))
                 .child(note)
         }));
 
@@ -5086,9 +5131,10 @@ impl StoreRoot {
 
         let has_sandbox = sandbox_metadata.is_some();
         // the repo-verified fact for the page's repository link
-        let page_repo_ok = app.repository.as_deref().is_some_and(|url| {
-            self.repo_verified(url, app.publisher.as_deref())
-        });
+        let page_repo_ok = app
+            .repository
+            .as_deref()
+            .is_some_and(|url| self.repo_verified(url, app.publisher.as_deref()));
         content = content
             .child(
                 div()
@@ -5518,8 +5564,7 @@ fn reviews_aggregate(
             aggregate.circle2 += 1;
         }
     }
-    aggregate.average = (!rated.is_empty())
-        .then(|| rated.iter().sum::<f32>() / rated.len() as f32);
+    aggregate.average = (!rated.is_empty()).then(|| rated.iter().sum::<f32>() / rated.len() as f32);
     aggregate.circle_average = (!circle_rated.is_empty())
         .then(|| circle_rated.iter().sum::<f32>() / circle_rated.len() as f32);
     aggregate.counted = reviews.len() - aggregate.publisher_reviews;
@@ -5543,10 +5588,7 @@ impl StoreRoot {
         // whose row closures move content out. A collapsed section
         // therefore costs no content clones per frame.
         let expanded = self.reviews_expanded;
-        let borrowed: &[orchard_core::Review] = self
-            .reviews
-            .get(app_id)
-            .map_or(&[], Vec::as_slice);
+        let borrowed: &[orchard_core::Review] = self.reviews.get(app_id).map_or(&[], Vec::as_slice);
         let reviews = if expanded {
             self.reviews.get(app_id).cloned().unwrap_or_default()
         } else {
@@ -5673,9 +5715,7 @@ impl StoreRoot {
             let order = review_order(
                 &reviews,
                 self.reviews_everyone,
-                self.reviewer
-                    .as_ref()
-                    .map(|r| r.signer_pubkey.as_str()),
+                self.reviewer.as_ref().map(|r| r.signer_pubkey.as_str()),
                 &self.follows,
             );
             // the circle lens with nothing to show says so, rather
@@ -5743,13 +5783,16 @@ impl StoreRoot {
                                 })
                                 .child(ui::icon("icons/check.svg", 11., ui::accent()))
                         }))
-                        .children(review.rating.map(|value| {
-                            div().text_color(ui::accent()).child(stars(value))
-                        }))
+                        .children(
+                            review
+                                .rating
+                                .map(|value| div().text_color(ui::accent()).child(stars(value))),
+                        )
                         .child(div().child(when))
-                        .children(flagged_publisher.then(|| {
-                            div().text_color(ui::text()).child("publisher")
-                        }))
+                        .children(
+                            flagged_publisher
+                                .then(|| div().text_color(ui::text()).child("publisher")),
+                        )
                         .children(fresh.then(|| {
                             // a sprout: a key young in the feed; the
                             // words live on hover and in the line below.
@@ -5768,7 +5811,10 @@ impl StoreRoot {
                                 .hover(|style| style.bg(gpui::transparent_black()))
                                 .tooltip(|_window, cx| {
                                     cx.new(|_| {
-                                        TextTooltip("New key: first seen on the relays under a week ago".into())
+                                        TextTooltip(
+                                            "New key: first seen on the relays under a week ago"
+                                                .into(),
+                                        )
                                     })
                                     .into()
                                 })
@@ -5784,10 +5830,8 @@ impl StoreRoot {
                                 .flex_none()
                                 .hover(|style| style.bg(gpui::transparent_black()))
                                 .tooltip(|_window, cx| {
-                                    cx.new(|_| {
-                                        TextTooltip("You follow this reviewer".into())
-                                    })
-                                    .into()
+                                    cx.new(|_| TextTooltip("You follow this reviewer".into()))
+                                        .into()
                                 })
                                 .child(ui::icon("icons/person.svg", 11., ui::accent()))
                         }))
@@ -5801,10 +5845,8 @@ impl StoreRoot {
                                 .flex_none()
                                 .hover(|style| style.bg(gpui::transparent_black()))
                                 .tooltip(|_window, cx| {
-                                    cx.new(|_| {
-                                        TextTooltip("Followed by someone you follow".into())
-                                    })
-                                    .into()
+                                    cx.new(|_| TextTooltip("Followed by someone you follow".into()))
+                                        .into()
                                 })
                                 .child(ui::icon("icons/person.svg", 11., ui::circle2()))
                         })),
@@ -5946,10 +5988,7 @@ impl StoreRoot {
                         .map(|(local, domain)| format!("{domain} lists {local} as this key"))
                 });
                 let picture = profile.and_then(|p| p.picture.clone());
-                self.ensure_fetched(
-                    picture.iter().cloned().collect::<Vec<String>>(),
-                    cx,
-                );
+                self.ensure_fetched(picture.iter().cloned().collect::<Vec<String>>(), cx);
                 let avatar_path = picture
                     .as_deref()
                     .and_then(|url| self.fetched.get(url))
@@ -5983,7 +6022,10 @@ impl StoreRoot {
                     // remote icon once it lands
                     icon_path: app.icon_path.clone().or_else(|| {
                         let url = app.icon_url.as_deref()?;
-                        self.fetched.get(url)?.as_deref().map(std::path::PathBuf::from)
+                        self.fetched
+                            .get(url)?
+                            .as_deref()
+                            .map(std::path::PathBuf::from)
                     }),
                     date_note: app.release_date.as_deref().map(|date| {
                         // the claim reads as "updated" only once true
@@ -6029,11 +6071,7 @@ impl StoreRoot {
                             .flex()
                             .items_start()
                             .gap_2p5()
-                            .child(app_icon(
-                                card.icon_path.as_deref(),
-                                &card.name,
-                                44.,
-                            ))
+                            .child(app_icon(card.icon_path.as_deref(), &card.name, 44.))
                             .child(
                                 div()
                                     .flex_1()
@@ -6073,9 +6111,7 @@ impl StoreRoot {
                                 // and words as the rows and the page
                                 // link
                                 repo_verified_glyph(
-                                    SharedString::from(format!(
-                                        "pub-card-repo-{index}"
-                                    )),
+                                    SharedString::from(format!("pub-card-repo-{index}")),
                                     12.,
                                 )
                             })),
@@ -6288,7 +6324,11 @@ impl StoreRoot {
             .child(ui::icon("icons/close.svg", 12., ui::text_dim()))
     }
 
-    fn render_signin_modal(&mut self, font: gpui::Font, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_signin_modal(
+        &mut self,
+        font: gpui::Font,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let body = if self.pending_reviewer.is_some() {
             self.render_name_phase(font, cx)
         } else if self.connect.is_some() {
@@ -6348,10 +6388,12 @@ impl StoreRoot {
                     ),
             )
             .child(
-                div().on_mouse_down(
-                    MouseButton::Left,
-                    |_e: &MouseDownEvent, _w, cx: &mut gpui::App| cx.stop_propagation(),
-                ).child(body),
+                div()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        |_e: &MouseDownEvent, _w, cx: &mut gpui::App| cx.stop_propagation(),
+                    )
+                    .child(body),
             )
             .into_any_element()
     }
@@ -6416,9 +6458,7 @@ impl StoreRoot {
                     .whitespace_nowrap()
                     .text_size(px(ui::TEXT_SIZE_SMALL))
                     .text_color(ui::text_dim())
-                    .hover(|style| {
-                        style.text_color(ui::text()).border_color(ui::accent())
-                    })
+                    .hover(|style| style.text_color(ui::text()).border_color(ui::accent()))
                     .on_click(cx.listener(move |_this, _e: &ClickEvent, _w, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                             uri_for_click.clone(),
@@ -6454,12 +6494,7 @@ impl StoreRoot {
     /// line, published as a merged kind 0 profile through the signer.
     fn render_name_phase(&mut self, font: gpui::Font, cx: &mut Context<Self>) -> gpui::AnyElement {
         let text = self.review_draft.1.clone();
-        let input = self.render_text_input(
-            "signin-input",
-            &text,
-            "Display name (optional)",
-            font,
-        );
+        let input = self.render_text_input("signin-input", &text, "Display name (optional)", font);
         div()
             .relative()
             .w(px(440.))
@@ -6479,15 +6514,13 @@ impl StoreRoot {
                     .child("Paired"),
             )
             .child(input)
-            .child(
-                div().flex().items_center().gap_3().child(
-                    button("btn-start-reviewing", None, "Start reviewing", Tone::Accent).on_click(
-                        cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                            this.finish_sign_in(cx);
-                        }),
-                    ),
+            .child(div().flex().items_center().gap_3().child(
+                button("btn-start-reviewing", None, "Start reviewing", Tone::Accent).on_click(
+                    cx.listener(|this, _e: &ClickEvent, _w, cx| {
+                        this.finish_sign_in(cx);
+                    }),
                 ),
-            )
+            ))
             .child(
                 div()
                     .text_size(px(ui::TEXT_SIZE_LABEL))
@@ -6588,7 +6621,12 @@ impl StoreRoot {
 
     /// The live compose box: star row, draft input with a real caret,
     /// post button, error line.
-    fn render_review_compose(&mut self, app_id: &str, font: gpui::Font, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_review_compose(
+        &mut self,
+        app_id: &str,
+        font: gpui::Font,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let (draft_rating, draft_text) = (self.review_draft.0, self.review_draft.1.clone());
 
         // star row: five clicks, or keys 1 to 5
@@ -6740,9 +6778,7 @@ fn render_permissions_static(metadata: &str) -> gpui::AnyElement {
                 .items_start()
                 .gap_2()
                 .text_size(px(ui::TEXT_SIZE))
-                .child(
-                    badge(risk_label(grant.risk), ui::risk_color(grant.risk)).flex_none(),
-                )
+                .child(badge(risk_label(grant.risk), ui::risk_color(grant.risk)).flex_none())
                 .child(
                     div()
                         .flex_1()
@@ -6839,9 +6875,10 @@ impl Render for StoreRoot {
                             .tooltip(|_window, cx| {
                                 cx.new(|_| TextTooltip("All apps".into())).into()
                             })
-                            .children(crate::cache::orchard_mark().map(|path| {
-                                gpui::img(path).w(px(22.)).h(px(22.))
-                            })),
+                            .children(
+                                crate::cache::orchard_mark()
+                                    .map(|path| gpui::img(path).w(px(22.)).h(px(22.))),
+                            ),
                     )
                     // the search, centered on the window width: an
                     // absolute layer spanning the bar, content centered
@@ -6856,140 +6893,144 @@ impl Render for StoreRoot {
                             .items_center()
                             .justify_center()
                             .child({
-                        // The search input: a real caret and selection.
-                        // StyledText carries the selection as a styled
-                        // run; the layout handle maps byte indices to
-                        // pixels (caret x, click position). The caret
-                        // queries last frame's handle: one frame stale,
-                        // invisible at 120fps.
-                        let display: String = self.search.clone();
-                        let placeholder = self.search.is_empty();
-                        let font = window.text_style().font();
-                        let mut styled = StyledText::new(display.clone());
-                        if !self.search.is_empty() {
-                            let (start, end) = self.selection();
-                            let plain: Hsla = ui::text().into();
-                            let mut highlighted: Hsla = ui::accent().into();
-                            highlighted.a = 0.35;
-                            let mut runs: Vec<TextRun> = Vec::new();
-                            let make_run = |len: usize, bg: Option<Hsla>| TextRun {
-                                len,
-                                font: font.clone(),
-                                color: plain,
-                                background_color: bg,
-                                underline: None,
-                                strikethrough: None,
-                            };
-                            if start > 0 {
-                                runs.push(make_run(start, None));
-                            }
-                            if end > start {
-                                runs.push(make_run(end - start, Some(highlighted)));
-                            }
-                            if end < self.search.len() {
-                                runs.push(make_run(self.search.len() - end, None));
-                            }
-                            styled = styled.with_runs(runs);
-                        }
-                        let prev_layout = self.search_layout.clone();
-                        let live_layout = styled.layout().clone();
-                        // only a painted text can be queried next frame:
-                        // an unrendered layout panics on measurement
-                        if !placeholder {
-                            self.search_layout = Some(live_layout.clone());
-                        }
-
-                        // the caret queries last frame's handle; it has
-                        // been measured by now. With the placeholder
-                        // showing, the caret belongs at the slot's left
-                        // edge without querying anything.
-                        let caret_x = if placeholder {
-                            Some(px(0.))
-                        } else {
-                            prev_layout.and_then(|layout| {
-                                layout
-                                    .position_for_index(self.cursor.min(self.search.len()))
-                                    .map(|pos| pos.x - layout.bounds().origin.x)
-                            })
-                        };
-
-                        div()
-                            .id("search-box")
-                            .max_w(px(460.))
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .px_3()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(ui::inset())
-                            .border_1()
-                            .border_color(if search_focused {
-                                ui::accent()
-                            } else {
-                                ui::divider()
-                            })
-                            .gap_2()
-                            .text_size(px(ui::TEXT_SIZE))
-                            .text_color(if self.search.is_empty() {
-                                ui::text_dim()
-                            } else {
-                                ui::text()
-                            })
-                            .child(ui::icon("icons/search.svg", 13., ui::text_dim()))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, _window, _cx| {
-                                    // place the caret where clicked; one
-                                    // frame of layout lag, invisible in
-                                    // practice. Empty input: everything
-                                    // lands at the slot's left edge
-                                    if this.search.is_empty() {
-                                        this.cursor = 0;
-                                        this.anchor = None;
-                                        return;
-                                    }
-                                    let local = event.position - live_layout.bounds().origin;
-                                    let ix = match live_layout.index_for_position(local) {
-                                        Ok(ix) | Err(ix) => ix,
+                                // The search input: a real caret and selection.
+                                // StyledText carries the selection as a styled
+                                // run; the layout handle maps byte indices to
+                                // pixels (caret x, click position). The caret
+                                // queries last frame's handle: one frame stale,
+                                // invisible at 120fps.
+                                let display: String = self.search.clone();
+                                let placeholder = self.search.is_empty();
+                                let font = window.text_style().font();
+                                let mut styled = StyledText::new(display.clone());
+                                if !self.search.is_empty() {
+                                    let (start, end) = self.selection();
+                                    let plain: Hsla = ui::text().into();
+                                    let mut highlighted: Hsla = ui::accent().into();
+                                    highlighted.a = 0.35;
+                                    let mut runs: Vec<TextRun> = Vec::new();
+                                    let make_run = |len: usize, bg: Option<Hsla>| TextRun {
+                                        len,
+                                        font: font.clone(),
+                                        color: plain,
+                                        background_color: bg,
+                                        underline: None,
+                                        strikethrough: None,
                                     };
-                                    let ix = ix.min(this.search.len());
-                                    if event.modifiers.shift && this.anchor.is_some() {
-                                        this.cursor = ix;
-                                    } else {
-                                        this.cursor = ix;
-                                        this.anchor = None;
+                                    if start > 0 {
+                                        runs.push(make_run(start, None));
                                     }
-                                }),
-                            )
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .when(placeholder, |slot| {
-                                        // the placeholder sits a step
-                                        // right of the caret slot so the
-                                        // caret does not touch the "T"
-                                        slot.child(
-                                            div()
-                                                .pl(px(4.))
-                                                .text_color(ui::text_dim())
-                                                .child("Type to search…"),
-                                        )
+                                    if end > start {
+                                        runs.push(make_run(end - start, Some(highlighted)));
+                                    }
+                                    if end < self.search.len() {
+                                        runs.push(make_run(self.search.len() - end, None));
+                                    }
+                                    styled = styled.with_runs(runs);
+                                }
+                                let prev_layout = self.search_layout.clone();
+                                let live_layout = styled.layout().clone();
+                                // only a painted text can be queried next frame:
+                                // an unrendered layout panics on measurement
+                                if !placeholder {
+                                    self.search_layout = Some(live_layout.clone());
+                                }
+
+                                // the caret queries last frame's handle; it has
+                                // been measured by now. With the placeholder
+                                // showing, the caret belongs at the slot's left
+                                // edge without querying anything.
+                                let caret_x = if placeholder {
+                                    Some(px(0.))
+                                } else {
+                                    prev_layout.and_then(|layout| {
+                                        layout
+                                            .position_for_index(self.cursor.min(self.search.len()))
+                                            .map(|pos| pos.x - layout.bounds().origin.x)
                                     })
-                                    .when(!placeholder, |slot| slot.child(styled))
-                                    .children(caret_x.map(|x| {
+                                };
+
+                                div()
+                                    .id("search-box")
+                                    .max_w(px(460.))
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(ui::inset())
+                                    .border_1()
+                                    .border_color(if search_focused {
+                                        ui::accent()
+                                    } else {
+                                        ui::divider()
+                                    })
+                                    .gap_2()
+                                    .text_size(px(ui::TEXT_SIZE))
+                                    .text_color(if self.search.is_empty() {
+                                        ui::text_dim()
+                                    } else {
+                                        ui::text()
+                                    })
+                                    .child(ui::icon("icons/search.svg", 13., ui::text_dim()))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            move |this, event: &MouseDownEvent, _window, _cx| {
+                                                // place the caret where clicked; one
+                                                // frame of layout lag, invisible in
+                                                // practice. Empty input: everything
+                                                // lands at the slot's left edge
+                                                if this.search.is_empty() {
+                                                    this.cursor = 0;
+                                                    this.anchor = None;
+                                                    return;
+                                                }
+                                                let local =
+                                                    event.position - live_layout.bounds().origin;
+                                                let ix = match live_layout.index_for_position(local)
+                                                {
+                                                    Ok(ix) | Err(ix) => ix,
+                                                };
+                                                let ix = ix.min(this.search.len());
+                                                if event.modifiers.shift && this.anchor.is_some() {
+                                                    this.cursor = ix;
+                                                } else {
+                                                    this.cursor = ix;
+                                                    this.anchor = None;
+                                                }
+                                            },
+                                        ),
+                                    )
+                                    .child(
                                         div()
-                                            .absolute()
-                                            .left(x)
-                                            .top(px(4.))
-                                            .w(px(1.5))
-                                            .h(px(15.))
-                                            .bg(ui::accent())
-                                    })),
-                            )
-                    }),
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .when(placeholder, |slot| {
+                                                // the placeholder sits a step
+                                                // right of the caret slot so the
+                                                // caret does not touch the "T"
+                                                slot.child(
+                                                    div()
+                                                        .pl(px(4.))
+                                                        .text_color(ui::text_dim())
+                                                        .child("Type to search…"),
+                                                )
+                                            })
+                                            .when(!placeholder, |slot| slot.child(styled))
+                                            .children(caret_x.map(|x| {
+                                                div()
+                                                    .absolute()
+                                                    .left(x)
+                                                    .top(px(4.))
+                                                    .w(px(1.5))
+                                                    .h(px(15.))
+                                                    .bg(ui::accent())
+                                            })),
+                                    )
+                            }),
                     )
                     // the flex_1 keeps the right-hand controls at the
                     // edge; the absolute layer above centers the search
@@ -7023,7 +7064,9 @@ impl Render for StoreRoot {
                 self.render_collection(cx)
             } else if page_open {
                 match selected {
-                    Some(app) => self.render_page(app, window.text_style().font(), cx).into_any_element(),
+                    Some(app) => self
+                        .render_page(app, window.text_style().font(), cx)
+                        .into_any_element(),
                     None => self.render_browse(cx),
                 }
             } else {
@@ -7058,25 +7101,24 @@ impl Render for StoreRoot {
                                     .hover(|style| style.bg(ui::surface()))
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(
-                                            |this, _event: &MouseDownEvent, _w, cx| {
-                                                this.channel_menu = None;
-                                                this.account_menu = None;
-                                                this.sort_menu = None;
-                                                this.about_modal = true;
-                                                cx.stop_propagation();
-                                                cx.notify();
-                                            },
-                                        ),
+                                        cx.listener(|this, _event: &MouseDownEvent, _w, cx| {
+                                            this.channel_menu = None;
+                                            this.account_menu = None;
+                                            this.sort_menu = None;
+                                            this.about_modal = true;
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }),
                                     )
                                     .tooltip(|_window, cx| {
-                                        cx.new(|_| TextTooltip("About Orchard".into()))
-                                            .into()
+                                        cx.new(|_| TextTooltip("About Orchard".into())).into()
                                     })
                                     .child(ui::icon("icons/info.svg", 12., ui::text_dim())),
                             )
                             .child(match self.reviewed_loading {
-                                true => format!("{total} apps (loading catalog…) · {installed_count} installed"),
+                                true => format!(
+                                    "{total} apps (loading catalog…) · {installed_count} installed"
+                                ),
                                 false => format!("{total} apps · {installed_count} installed"),
                             })
                             // issue #12: when every tracked relay is
@@ -7084,12 +7126,11 @@ impl Render for StoreRoot {
                             // stale and nothing else says so. An empty
                             // map (no poll yet, or a file fallback)
                             // stays silent rather than crying wolf.
-                            .children((!self.relay_health.is_empty()
-                                && self
-                                    .relay_health
-                                    .values()
-                                    .all(|status| !status.connected))
-                            .then(|| " · relays unreachable")),
+                            .children(
+                                (!self.relay_health.is_empty()
+                                    && self.relay_health.values().all(|status| !status.connected))
+                                .then(|| " · relays unreachable"),
+                            ),
                     )
                     .child(div().flex_1())
                     // the running job, right-aligned: stage, percent,
@@ -7102,12 +7143,11 @@ impl Render for StoreRoot {
                     }))
                     // quiet non-error receipts: the cancel, the
                     // one-at-a-time refusal
-                    .children(self.job_note.clone().map(|note| {
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(note)
-                    }))
+                    .children(
+                        self.job_note
+                            .clone()
+                            .map(|note| div().overflow_hidden().whitespace_nowrap().child(note)),
+                    )
                     .children(self.error.clone().map(|error| {
                         div()
                             .id("status-error")
@@ -7145,16 +7185,13 @@ impl Render for StoreRoot {
                             this.lightbox = None;
                             cx.notify();
                         }))
-                        .children(
-                            self.fetched
-                                .get(&url)
-                                .and_then(|slot| slot.clone())
-                                .map(|path| {
-                                    gpui::img(path)
-                                        .size_full()
-                                        .object_fit(gpui::ObjectFit::Contain)
-                                }),
-                        ),
+                        .children(self.fetched.get(&url).and_then(|slot| slot.clone()).map(
+                            |path| {
+                                gpui::img(path)
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Contain)
+                            },
+                        )),
                 )
             })
             .when_some(self.confirm.clone(), |root, confirm| {
@@ -7180,7 +7217,9 @@ impl StoreRoot {
     /// Is any window-level layer (channel dropdown, account dropdown,
     /// sign-in modal) showing?
     fn any_layer_open(&self) -> bool {
-        self.channel_menu.is_some() || self.account_menu.is_some() || self.sort_menu.is_some()
+        self.channel_menu.is_some()
+            || self.account_menu.is_some()
+            || self.sort_menu.is_some()
             || self.about_modal
             || self.signin_modal
     }
@@ -7233,9 +7272,10 @@ impl StoreRoot {
         // the subject row, cloned out of the catalog: twins
         // disambiguated by publisher where one is named
         let (app_id, publisher) = match &confirm {
-            Confirm::Install { app_id, publisher, .. } | Confirm::Update { app_id, publisher } => {
-                (app_id.clone(), publisher.clone())
+            Confirm::Install {
+                app_id, publisher, ..
             }
+            | Confirm::Update { app_id, publisher } => (app_id.clone(), publisher.clone()),
             Confirm::Remove { app_id, .. } => (app_id.clone(), None),
             _ => (String::new(), None),
         };
@@ -7293,20 +7333,17 @@ impl StoreRoot {
                     .and_then(|p| p.name.clone())
                     .unwrap_or_else(|| short_npub(pubkey)),
             });
-        let repo_line = app
-            .as_ref()
-            .and_then(|a| a.repository.clone())
-            .map(|repo| {
-                let ok = self.repo_verified(&repo, publisher.as_deref());
-                (
-                    if ok { ui::accent() } else { ui::text_dim() },
-                    if ok {
-                        "The linked repository carries this publisher's key."
-                    } else {
-                        "The linked repository is not verified yet."
-                    }
-                )
-            });
+        let repo_line = app.as_ref().and_then(|a| a.repository.clone()).map(|repo| {
+            let ok = self.repo_verified(&repo, publisher.as_deref());
+            (
+                if ok { ui::accent() } else { ui::text_dim() },
+                if ok {
+                    "The linked repository carries this publisher's key."
+                } else {
+                    "The linked repository is not verified yet."
+                },
+            )
+        });
 
         let (title, intro, dismiss, confirm_label, confirm_tone) = match &confirm {
             Confirm::Install { .. } => (
@@ -7528,7 +7565,11 @@ impl StoreRoot {
     /// the confirm down themselves; this only routes.
     fn run_confirm(&mut self, confirm: Confirm, cx: &mut Context<Self>) {
         match confirm {
-            Confirm::Install { app_id, publisher, branch } => {
+            Confirm::Install {
+                app_id,
+                publisher,
+                branch,
+            } => {
                 self.selected_publisher = publisher;
                 self.install(&app_id, branch.as_deref(), cx);
             }
@@ -7589,18 +7630,13 @@ impl StoreRoot {
             .selected
             .as_deref()
             .and_then(|app_id| {
-                self.apps
-                    .iter()
-                    .find(|a| {
-                        a.app_id == app_id
-                            && a.publisher.as_deref() == self.selected_publisher.as_deref()
-                    })
+                self.apps.iter().find(|a| {
+                    a.app_id == app_id
+                        && a.publisher.as_deref() == self.selected_publisher.as_deref()
+                })
             })
             .cloned();
-        let app_id = app
-            .as_ref()
-            .map(|a| a.app_id.clone())
-            .unwrap_or_default();
+        let app_id = app.as_ref().map(|a| a.app_id.clone()).unwrap_or_default();
         let publisher = app.as_ref().and_then(|a| a.publisher.clone());
         let picks: Vec<ChannelPick> = app
             .map(|app| {
@@ -7662,11 +7698,7 @@ impl StoreRoot {
                         cx.notify();
                     }))
                     .child(pick_label)
-                    .child(
-                        div()
-                            .text_color(ui::text_dim())
-                            .child(pick_version),
-                    )
+                    .child(div().text_color(ui::text_dim()).child(pick_version))
             }))
             .into_any_element()
     }
@@ -7747,8 +7779,8 @@ impl StoreRoot {
                 // then one entry per extra remote channel, then
                 // Installed.
                 let mut entries: Vec<Filter> = vec![Filter::All];
-                let both_visible = self.settings.get().flathub_source
-                    && self.settings.get().orchard_source;
+                let both_visible =
+                    self.settings.get().flathub_source && self.settings.get().orchard_source;
                 if both_visible {
                     entries.push(Filter::Reviewed);
                 }
@@ -7774,11 +7806,7 @@ impl StoreRoot {
                         .py_1()
                         .cursor_pointer()
                         .text_size(px(ui::TEXT_SIZE))
-                        .text_color(if active {
-                            ui::accent()
-                        } else {
-                            ui::text()
-                        })
+                        .text_color(if active { ui::accent() } else { ui::text() })
                         .hover(|style| style.bg(ui::surface()))
                         .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
                             this.filter = f.clone();
@@ -7884,7 +7912,8 @@ impl StoreRoot {
                     .py_1()
                     .cursor_pointer()
                     .text_size(px(ui::TEXT_SIZE))
-                    .text_color(ui::text())                    .hover(|style| style.bg(ui::surface()))
+                    .text_color(ui::text())
+                    .hover(|style| style.bg(ui::surface()))
                     .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
                         this.account_menu = None;
                         this.sign_out(cx);
@@ -7924,12 +7953,7 @@ impl StoreRoot {
     }
 
     /// A settings row: label and note left, control right.
-    fn settings_row(
-        &self,
-        label: &str,
-        note: &str,
-        control: impl IntoElement,
-    ) -> gpui::Div {
+    fn settings_row(&self, label: &str, note: &str, control: impl IntoElement) -> gpui::Div {
         div()
             .flex()
             .items_center()
@@ -8140,8 +8164,9 @@ impl StoreRoot {
                             .children(if url.as_str() == orchard_nostr::relay::REQUIRED_RELAY {
                                 Some(ui::badge("required", ui::accent()).into_any_element())
                             } else {
-                                showing_defaults
-                                    .then(|| ui::badge("built-in", ui::text_dim()).into_any_element())
+                                showing_defaults.then(|| {
+                                    ui::badge("built-in", ui::text_dim()).into_any_element()
+                                })
                             })
                             // the health badge (issue #12): only for
                             // relays the daemon tracks, so the social
@@ -8154,18 +8179,20 @@ impl StoreRoot {
                                     .map(|badge| badge.into_any_element()),
                             ),
                     )
-                    .children((url.as_str() != orchard_nostr::relay::REQUIRED_RELAY).then(|| {
-                        ui::small_button(
-                            SharedString::from(format!("{group_id}-remove-{index}")),
-                            Some("icons/trash.svg"),
-                            "",
-                            Tone::Danger,
-                        )
-                        .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                            this.remove_relay(target, index, cx);
-                        }))
-                        .into_any_element()
-                    }))
+                    .children(
+                        (url.as_str() != orchard_nostr::relay::REQUIRED_RELAY).then(|| {
+                            ui::small_button(
+                                SharedString::from(format!("{group_id}-remove-{index}")),
+                                Some("icons/trash.svg"),
+                                "",
+                                Tone::Danger,
+                            )
+                            .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                                this.remove_relay(target, index, cx);
+                            }))
+                            .into_any_element()
+                        }),
+                    )
             }));
 
         let input = div()
@@ -8178,22 +8205,21 @@ impl StoreRoot {
             .rounded_sm()
             .bg(ui::surface())
             .border_1()
-            .border_color(if focused {
-                ui::accent()
-            } else {
-                ui::divider()
-            })
+            .border_color(if focused { ui::accent() } else { ui::divider() })
             .text_size(px(ui::TEXT_SIZE))
             .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _e: &MouseDownEvent, _w, cx| {
-                if this.relay_target != Some(target) {
-                    this.relay_target = Some(target);
-                    this.relay_draft.clear();
-                    this.relay_cursor = 0;
-                    this.relay_anchor = None;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _e: &MouseDownEvent, _w, cx| {
+                    if this.relay_target != Some(target) {
+                        this.relay_target = Some(target);
+                        this.relay_draft.clear();
+                        this.relay_cursor = 0;
+                        this.relay_anchor = None;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(styled)
             .children(caret_x.map(|x| {
                 div()
@@ -8289,28 +8315,24 @@ impl StoreRoot {
         // the section is the startup choice alone. Reviewed installs
         // resolve their runtimes from Flathub, publisher installs and
         // the app's own updates come from the Orchard channel
-        let sources_body = div()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .child(self.settings_row(
-                "Opens on",
-                "The channel the store starts on.",
-                self.settings_segmented(
-                    "default-channel",
-                    &[
-                        ("all", "All"),
-                        ("flathub", "Flathub"),
-                        ("orchard", "Orchard"),
-                        ("installed", "Installed"),
-                    ],
-                    &settings.default_channel,
-                    |this, name, cx| {
-                        this.edit_settings(|s| s.default_channel = name.to_string(), cx);
-                    },
-                    cx,
-                ),
-            ));
+        let sources_body = div().flex().flex_col().gap_1p5().child(self.settings_row(
+            "Opens on",
+            "The channel the store starts on.",
+            self.settings_segmented(
+                "default-channel",
+                &[
+                    ("all", "All"),
+                    ("flathub", "Flathub"),
+                    ("orchard", "Orchard"),
+                    ("installed", "Installed"),
+                ],
+                &settings.default_channel,
+                |this, name, cx| {
+                    this.edit_settings(|s| s.default_channel = name.to_string(), cx);
+                },
+                cx,
+            ),
+        ));
 
         let relays_body = div()
             .flex()
@@ -8347,24 +8369,26 @@ impl StoreRoot {
             ),
         ));
 
-        let privacy_body = div().flex().flex_col().gap_1p5().child(self.settings_row(
-            "Load remote images",
-            "Fetch publisher-hosted icons and screenshots. Off: placeholders only.",
-            div()
-                .id("settings-remote-images")
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                    let visible = !this.settings.get().remote_images;
-                    this.edit_settings(|s| s.remote_images = visible, cx);
-                    if !visible {
-                        // already-rendered images drop to placeholders
-                        this.fetched.clear();
-                        this.fetching.clear();
-                    }
-                    cx.notify();
-                }))
-                .child(ui::toggle_pill(settings.remote_images)),
-        ));
+        let privacy_body = div().flex().flex_col().gap_1p5().child(
+            self.settings_row(
+                "Load remote images",
+                "Fetch publisher-hosted icons and screenshots. Off: placeholders only.",
+                div()
+                    .id("settings-remote-images")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
+                        let visible = !this.settings.get().remote_images;
+                        this.edit_settings(|s| s.remote_images = visible, cx);
+                        if !visible {
+                            // already-rendered images drop to placeholders
+                            this.fetched.clear();
+                            this.fetching.clear();
+                        }
+                        cx.notify();
+                    }))
+                    .child(ui::toggle_pill(settings.remote_images)),
+            ),
+        );
 
         let image_note = format!("{} on disk.", human_size(image_bytes));
         let event_note = format!(
@@ -8404,105 +8428,119 @@ impl StoreRoot {
                                 .max_w(px(640.))
                                 .py_4()
                                 .px_4()
-                    // the page header: title plus the way out, since
-                    // the keyboard is the primary navigation here
-                    .child(
-                        div()
-                            .id("settings-back")
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .cursor_pointer()
-                            .text_size(px(ui::TEXT_SIZE))
-                            .text_color(ui::accent())
-                            .hover(|style| style.text_color(ui::text()))
-                            .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                                this.close_settings(cx);
-                            }))
-                            .child(ui::icon("icons/arrow_left.svg", 13., ui::accent()))
-                            .child("Back"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(ui::TEXT_SIZE_EMPHASIS + 2.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(ui::text())
-                                    .child("Settings"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(ui::TEXT_SIZE_SMALL))
-                                    .text_color(ui::text_dim())
-                                    .child("Escape backs out; every change applies now"),
-                            ),
-                    )
-                    .child(self.settings_section(
-                        "icons/sprout.svg",
-                        "Catalog",
-                        sources_body.into_any_element(),
-                    ))
-                    .child(self.settings_section(
-                        "icons/globe.svg",
-                        "Relays",
-                        relays_body.into_any_element(),
-                    ))
-                    .child(self.settings_section(
-                        "icons/update.svg",
-                        "Updates",
-                        updates_body.into_any_element(),
-                    ))
-                    .child(self.settings_section(
-                        "icons/shield.svg",
-                        "Privacy",
-                        privacy_body.into_any_element(),
-                    ))
-                    .child(self.settings_section(
-                        "icons/trash.svg",
-                        "Cached data",
-                        // both clears are destructive, so their
-                        // press opens the confirm modal like every
-                        // other consequential action
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(self.settings_row(
-                                "Clear cached images",
-                                image_note.as_str(),
-                                ui::small_button(
-                                    "settings-clear-images",
-                                    None,
-                                    "Clear",
-                                    Tone::Danger,
+                                // the page header: title plus the way out, since
+                                // the keyboard is the primary navigation here
+                                .child(
+                                    div()
+                                        .id("settings-back")
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .cursor_pointer()
+                                        .text_size(px(ui::TEXT_SIZE))
+                                        .text_color(ui::accent())
+                                        .hover(|style| style.text_color(ui::text()))
+                                        .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
+                                            this.close_settings(cx);
+                                        }))
+                                        .child(ui::icon("icons/arrow_left.svg", 13., ui::accent()))
+                                        .child("Back"),
                                 )
-                                .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                                    this.confirm =
-                                        Some(Confirm::Clear { target: "images" });
-                                    cx.notify();
-                                })),
-                            ))
-                            .child(self.settings_row(
-                                "Clear cached events",
-                                event_note.as_str(),
-                                ui::small_button(
-                                    "settings-clear-events",
-                                    None,
-                                    "Clear",
-                                    Tone::Danger,
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_size(px(ui::TEXT_SIZE_EMPHASIS + 2.))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .text_color(ui::text())
+                                                .child("Settings"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(ui::TEXT_SIZE_SMALL))
+                                                .text_color(ui::text_dim())
+                                                .child(
+                                                    "Escape backs out; every change applies now",
+                                                ),
+                                        ),
                                 )
-                                .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                                    this.confirm =
-                                        Some(Confirm::Clear { target: "events" });
-                                    cx.notify();
-                                })),
-                            ))
-                            .into_any_element(),
-                    )),
+                                .child(self.settings_section(
+                                    "icons/sprout.svg",
+                                    "Catalog",
+                                    sources_body.into_any_element(),
+                                ))
+                                .child(self.settings_section(
+                                    "icons/globe.svg",
+                                    "Relays",
+                                    relays_body.into_any_element(),
+                                ))
+                                .child(self.settings_section(
+                                    "icons/update.svg",
+                                    "Updates",
+                                    updates_body.into_any_element(),
+                                ))
+                                .child(self.settings_section(
+                                    "icons/shield.svg",
+                                    "Privacy",
+                                    privacy_body.into_any_element(),
+                                ))
+                                .child(
+                                    self.settings_section(
+                                        "icons/trash.svg",
+                                        "Cached data",
+                                        // both clears are destructive, so their
+                                        // press opens the confirm modal like every
+                                        // other consequential action
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .child(
+                                                self.settings_row(
+                                                    "Clear cached images",
+                                                    image_note.as_str(),
+                                                    ui::small_button(
+                                                        "settings-clear-images",
+                                                        None,
+                                                        "Clear",
+                                                        Tone::Danger,
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        |this, _e: &ClickEvent, _w, cx| {
+                                                            this.confirm = Some(Confirm::Clear {
+                                                                target: "images",
+                                                            });
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                                ),
+                                            )
+                                            .child(
+                                                self.settings_row(
+                                                    "Clear cached events",
+                                                    event_note.as_str(),
+                                                    ui::small_button(
+                                                        "settings-clear-events",
+                                                        None,
+                                                        "Clear",
+                                                        Tone::Danger,
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        |this, _e: &ClickEvent, _w, cx| {
+                                                            this.confirm = Some(Confirm::Clear {
+                                                                target: "events",
+                                                            });
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                                ),
+                                            )
+                                            .into_any_element(),
+                                    ),
+                                ),
                         ),
                     ),
             )
@@ -8513,7 +8551,11 @@ impl StoreRoot {
     /// Mouse down, not click: the toggle stops propagation, so the
     /// behind-everything overlay never closes what the trigger just
     /// opened, and a second press closes instead of reopening.
-    fn render_channel_trigger(&mut self, filter: Filter, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_channel_trigger(
+        &mut self,
+        filter: Filter,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         div()
             .id("channel-trigger")
             .flex()
@@ -8572,79 +8614,82 @@ impl StoreRoot {
                     ),
             )
             .child(
-                div().on_mouse_down(
-                    MouseButton::Left,
-                    |_e: &MouseDownEvent, _w, cx: &mut gpui::App| cx.stop_propagation(),
-                ).child(
-                    div()
-                        .relative()
-                        .w(px(260.))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(ui::divider())
-                        .bg(ui::panel())
-                        .p_4()
-                        .child(
-                            div()
-                                .id("about-modal-close")
-                                .absolute()
-                                .top_2()
-                                .right_2()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(22.))
-                                .h(px(22.))
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .hover(|style| style.bg(ui::surface()))
-                                .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                                    this.about_modal = false;
-                                    cx.notify();
-                                }))
-                                .child(ui::icon("icons/close.svg", 12., ui::text_dim())),
-                        )
-                        .children(crate::cache::orchard_mark().map(|path| {
-                            gpui::img(path).w(px(40.)).h(px(40.))
-                        }))
-                        .child(
-                            div()
-                                .text_size(px(ui::TEXT_SIZE_EMPHASIS))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(ui::text())
-                                .child("Orchard"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(ui::TEXT_SIZE))
-                                .text_color(ui::text_dim())
-                                .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(ui::TEXT_SIZE))
-                                .text_color(ui::text_dim())
-                                .child("MIT license"),
-                        )
-                        .child(
-                            div()
-                                .id("about-repo")
-                                .mt_1()
-                                .cursor_pointer()
-                                .text_size(px(ui::TEXT_SIZE))
-                                .text_color(ui::accent())
-                                .hover(|style| style.underline())
-                                .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                                    this.about_modal = false;
-                                    cx.open_url("https://github.com/Letdown2491/orchard");
-                                }))
-                                .child("Source repository"),
-                        ),
-                ),
+                div()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        |_e: &MouseDownEvent, _w, cx: &mut gpui::App| cx.stop_propagation(),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(260.))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(ui::divider())
+                            .bg(ui::panel())
+                            .p_4()
+                            .child(
+                                div()
+                                    .id("about-modal-close")
+                                    .absolute()
+                                    .top_2()
+                                    .right_2()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(22.))
+                                    .h(px(22.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(ui::surface()))
+                                    .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
+                                        this.about_modal = false;
+                                        cx.notify();
+                                    }))
+                                    .child(ui::icon("icons/close.svg", 12., ui::text_dim())),
+                            )
+                            .children(
+                                crate::cache::orchard_mark()
+                                    .map(|path| gpui::img(path).w(px(40.)).h(px(40.))),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(ui::TEXT_SIZE_EMPHASIS))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(ui::text())
+                                    .child("Orchard"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(ui::TEXT_SIZE))
+                                    .text_color(ui::text_dim())
+                                    .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(ui::TEXT_SIZE))
+                                    .text_color(ui::text_dim())
+                                    .child("MIT license"),
+                            )
+                            .child(
+                                div()
+                                    .id("about-repo")
+                                    .mt_1()
+                                    .cursor_pointer()
+                                    .text_size(px(ui::TEXT_SIZE))
+                                    .text_color(ui::accent())
+                                    .hover(|style| style.underline())
+                                    .on_click(cx.listener(|this, _e: &ClickEvent, _w, cx| {
+                                        this.about_modal = false;
+                                        cx.open_url("https://github.com/Letdown2491/orchard");
+                                    }))
+                                    .child("Source repository"),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -8677,56 +8722,52 @@ impl StoreRoot {
                     ),
             )
             .child(
-                div().on_mouse_down(
-                    MouseButton::Left,
-                    |_e: &MouseDownEvent, _w, cx: &mut gpui::App| cx.stop_propagation(),
-                ).child(
-                    div()
-                        .relative()
-                        .w(px(560.))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(ui::divider())
-                        .bg(ui::panel())
-                        .p_4()
-                        .child(
-                            div()
-                                .text_size(px(ui::TEXT_SIZE_EMPHASIS))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(ui::risk_color(Risk::High))
-                                .child("Install error"),
-                        )
-                        .child(
-                            div()
-                                .id("error-modal-text")
-                                .max_h(px(320.))
-                                .overflow_y_scroll()
-                                .text_size(px(ui::TEXT_SIZE))
-                                .text_color(ui::text())
-                                .child(error),
-                        )
-                        .child(
-                            div().flex().justify_end().child(
-                                ui::small_button(
-                                    "error-copy",
-                                    None,
-                                    "Copy",
-                                    Tone::Quiet,
-                                )
-                                .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        copy_text.clone(),
-                                    ));
-                                    this.error_modal = false;
-                                    this.note("Error text copied.".to_string());
-                                    cx.notify();
-                                })),
-                            ),
-                        ),
-                ),
+                div()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        |_e: &MouseDownEvent, _w, cx: &mut gpui::App| cx.stop_propagation(),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(560.))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(ui::divider())
+                            .bg(ui::panel())
+                            .p_4()
+                            .child(
+                                div()
+                                    .text_size(px(ui::TEXT_SIZE_EMPHASIS))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(ui::risk_color(Risk::High))
+                                    .child("Install error"),
+                            )
+                            .child(
+                                div()
+                                    .id("error-modal-text")
+                                    .max_h(px(320.))
+                                    .overflow_y_scroll()
+                                    .text_size(px(ui::TEXT_SIZE))
+                                    .text_color(ui::text())
+                                    .child(error),
+                            )
+                            .child(div().flex().justify_end().child(
+                                ui::small_button("error-copy", None, "Copy", Tone::Quiet).on_click(
+                                    cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            copy_text.clone(),
+                                        ));
+                                        this.error_modal = false;
+                                        this.note("Error text copied.".to_string());
+                                        cx.notify();
+                                    }),
+                                ),
+                            )),
+                    ),
             )
             .into_any_element()
     }
@@ -8749,36 +8790,30 @@ impl StoreRoot {
             .and_then(|url| self.fetched.get(url))
             .and_then(|f| f.as_deref());
         match self.reviewer.as_ref() {
-            Some(_reviewer) => {
-                div()
-                    .id("account-trigger")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(ui::surface()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _w, cx| {
-                            let open = this.account_menu.is_some();
-                            this.channel_menu = None;
-                            this.about_modal = false;
-                            this.account_menu = if open {
-                                None
-                            } else {
-                                Some(event.position)
-                            };
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .child(avatar(path, 14., ui::text()))
-                    .child(ui::icon("icons/chevron_down.svg", 11., ui::text_dim()))
-                    .into_any_element()
-            }
+            Some(_reviewer) => div()
+                .id("account-trigger")
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(ui::surface()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _w, cx| {
+                        let open = this.account_menu.is_some();
+                        this.channel_menu = None;
+                        this.about_modal = false;
+                        this.account_menu = if open { None } else { Some(event.position) };
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+                .child(avatar(path, 14., ui::text()))
+                .child(ui::icon("icons/chevron_down.svg", 11., ui::text_dim()))
+                .into_any_element(),
             None => div()
                 .id("account-sign-in")
                 .flex()
@@ -8868,10 +8903,7 @@ fn app_key(app_id: &str, publisher: Option<&str>) -> String {
 /// as a change (the fact sticks); an app id met for the first time
 /// seeds all its keys unflagged: a fresh client has no history to
 /// disclose. True when the record changed.
-fn absorb_continuity(
-    file: &mut orchard_core::ContinuityFile,
-    batch: &[(String, String)],
-) -> bool {
+fn absorb_continuity(file: &mut orchard_core::ContinuityFile, batch: &[(String, String)]) -> bool {
     let mut current: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     for (app_id, pubkey) in batch {
         current.entry(app_id).or_default().push(pubkey);
@@ -8934,23 +8966,18 @@ fn ci_contains(haystack: &str, needle: &str) -> bool {
         return true;
     }
     if !needle.is_ascii() {
-        return haystack
-            .to_lowercase()
-            .contains(&needle.to_lowercase());
+        return haystack.to_lowercase().contains(&needle.to_lowercase());
     }
     let needle: Vec<u8> = needle
         .bytes()
         .map(|byte| byte.to_ascii_lowercase())
         .collect();
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| {
-            window
-                .iter()
-                .zip(needle.iter())
-                .all(|(byte, want)| byte.to_ascii_lowercase() == *want)
-        })
+    haystack.as_bytes().windows(needle.len()).any(|window| {
+        window
+            .iter()
+            .zip(needle.iter())
+            .all(|(byte, want)| byte.to_ascii_lowercase() == *want)
+    })
 }
 
 /// ASCII-case-insensitive name order: no allocation per comparison,
@@ -8993,12 +9020,12 @@ fn date_order(a: &StoreApp, b: &StoreApp, today: &str) -> std::cmp::Ordering {
         })
     }
     match (rank(b, today), rank(a, today)) {
-        (Some(x), Some(y)) => x
-            .0
-            .cmp(y.0)
-            // same day: the later signature first
-            .then_with(|| x.1.cmp(&y.1))
-            .then_with(|| ci_cmp(&a.name, &b.name)),
+        (Some(x), Some(y)) => {
+            x.0.cmp(y.0)
+                // same day: the later signature first
+                .then_with(|| x.1.cmp(&y.1))
+                .then_with(|| ci_cmp(&a.name, &b.name))
+        }
         // b dated, a undated: a sinks (undated apps sort last)
         (Some(_), None) => std::cmp::Ordering::Greater,
         // a dated, b undated: a first
@@ -9072,8 +9099,7 @@ impl ListSort {
 fn list_sort(a: &StoreApp, b: &StoreApp, sort: ListSort, today: &str) -> std::cmp::Ordering {
     match sort {
         ListSort::Updated => date_order(a, b, today),
-        ListSort::Name => ci_cmp(&a.name, &b.name)
-            .then_with(|| a.app_id.cmp(&b.app_id)),
+        ListSort::Name => ci_cmp(&a.name, &b.name).then_with(|| a.app_id.cmp(&b.app_id)),
     }
 }
 
@@ -9216,20 +9242,22 @@ fn pick_runtime_remote(
 /// refreshes those late and merges them in.
 fn load_reviewed() -> (Vec<StoreApp>, Vec<RemoteChannel>, Vec<RemoteChannel>) {
     let arch = orchard_core::host_ref_arch();
-    let listings: Vec<orchard_flatpak::RemoteListing> = match orchard_flatpak::list_remotes().output()
-    {
-        Ok(out) if out.status.success() => {
-            orchard_flatpak::parse_remotes(&String::from_utf8_lossy(&out.stdout))
-        }
-        Ok(_) => {
-            eprintln!("remote channels: `flatpak remotes` failed; serving flathub only");
-            Vec::new()
-        }
-        Err(err) => {
-            eprintln!("remote channels: `flatpak remotes` unavailable ({err}); serving flathub only");
-            Vec::new()
-        }
-    };
+    let listings: Vec<orchard_flatpak::RemoteListing> =
+        match orchard_flatpak::list_remotes().output() {
+            Ok(out) if out.status.success() => {
+                orchard_flatpak::parse_remotes(&String::from_utf8_lossy(&out.stdout))
+            }
+            Ok(_) => {
+                eprintln!("remote channels: `flatpak remotes` failed; serving flathub only");
+                Vec::new()
+            }
+            Err(err) => {
+                eprintln!(
+                    "remote channels: `flatpak remotes` unavailable ({err}); serving flathub only"
+                );
+                Vec::new()
+            }
+        };
     let mut channels = vec![flathub_channel(&listings)];
     channels.extend(extra_channels(&listings));
 
@@ -9282,7 +9310,9 @@ fn load_reviewed() -> (Vec<StoreApp>, Vec<RemoteChannel>, Vec<RemoteChannel>) {
 /// store unaffected.
 fn refresh_channel(channel: RemoteChannel) -> Option<(Vec<StoreApp>, RemoteChannel)> {
     let scope = channel_scope(&channel);
-    let out = orchard_flatpak::update_appstream(scope, &channel.remote).output().ok()?;
+    let out = orchard_flatpak::update_appstream(scope, &channel.remote)
+        .output()
+        .ok()?;
     if !out.status.success() {
         eprintln!(
             "{} catalog: appstream refresh failed: {}",
@@ -9291,9 +9321,10 @@ fn refresh_channel(channel: RemoteChannel) -> Option<(Vec<StoreApp>, RemoteChann
         );
         return None;
     }
-    let path = orchard_core::appstream::appstream_paths(&channel.remote, &orchard_core::host_ref_arch())
-        .into_iter()
-        .find(|path| path.exists())?;
+    let path =
+        orchard_core::appstream::appstream_paths(&channel.remote, &orchard_core::host_ref_arch())
+            .into_iter()
+            .find(|path| path.exists())?;
     let icons_root = path
         .parent()
         .map(|active| active.join("icons"))
@@ -9489,8 +9520,8 @@ fn merge_reviewed_channels(
         if rows.is_none() && fresh_channel.is_none() {
             continue;
         }
-        if let Some(channel) = fresh_channel
-            .or_else(|| old_channels.iter().find(|c| &c.remote == remote))
+        if let Some(channel) =
+            fresh_channel.or_else(|| old_channels.iter().find(|c| &c.remote == remote))
         {
             channels.push(channel.clone());
         }
@@ -9755,10 +9786,7 @@ fn split_nip05(claim: &str) -> Option<(String, String)> {
         Some((local, domain)) => (local, domain),
         None => ("_", claim.as_str()),
     };
-    let ok = |piece: &str| {
-        !piece.is_empty()
-            && !piece.contains(['@', '/', '?', '#', ' '])
-    };
+    let ok = |piece: &str| !piece.is_empty() && !piece.contains(['@', '/', '?', '#', ' ']);
     (ok(local) && ok(domain)).then(|| (local.to_string(), domain.to_string()))
 }
 
@@ -9766,7 +9794,10 @@ fn split_nip05(claim: &str) -> Option<(String, String)> {
 /// part. None when the fetch or the JSON fails; hostile payloads are
 /// unverified, never a guess. `base` is the scheme plus host, so the
 /// tests can point at a local server.
-fn fetch_nip05_names(base: &str, local: &str) -> Option<std::collections::BTreeMap<String, String>> {
+fn fetch_nip05_names(
+    base: &str,
+    local: &str,
+) -> Option<std::collections::BTreeMap<String, String>> {
     let agent = http_agent();
     let record: serde_json::Value = agent
         .get(&format!("{base}/.well-known/nostr.json?name={local}"))
@@ -9842,11 +9873,11 @@ fn fetch_proof_keys(url: &str) -> Option<Vec<String>> {
         .into_iter()
         .filter_map(|token| match token {
             orchard_core::proof::ProofKey::Hex(hex) => Some(hex),
-            orchard_core::proof::ProofKey::Npub(npub) => nostr::prelude::PublicKey::from_bech32(
-                &npub,
-            )
-            .ok()
-            .map(|key| key.to_string()),
+            orchard_core::proof::ProofKey::Npub(npub) => {
+                nostr::prelude::PublicKey::from_bech32(&npub)
+                    .ok()
+                    .map(|key| key.to_string())
+            }
         })
         .collect();
     (!keys.is_empty()).then_some(keys)
@@ -9889,9 +9920,7 @@ fn review_relays(settings: &orchard_core::SettingsHandle) -> Vec<String> {
 /// from (ORCHARD_SOCIAL_RELAYS or a default public set). Read-only,
 /// anonymous: the fetch carries only the key, nothing else.
 fn social_relays() -> Vec<String> {
-    orchard_nostr::relay::social_relay_urls(
-        std::env::var("ORCHARD_SOCIAL_RELAYS").ok().as_deref(),
-    )
+    orchard_nostr::relay::social_relay_urls(std::env::var("ORCHARD_SOCIAL_RELAYS").ok().as_deref())
 }
 
 /// Read the identity's contact list from every social relay; the
@@ -10070,9 +10099,8 @@ fn identity_path() -> Option<std::path::PathBuf> {
     if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
         return Some(std::path::PathBuf::from(data).join("orchard/identity.json"));
     }
-    std::env::var_os("HOME").map(|home| {
-        std::path::PathBuf::from(home).join(".local/share/orchard/identity.json")
-    })
+    std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join(".local/share/orchard/identity.json"))
 }
 
 /// Where the pairing QR lands: the XDG cache when set, `$HOME/.cache`
@@ -10100,9 +10128,7 @@ fn digest_cache_key(location: &str, pinned: &str) -> String {
 
 /// Load the digest verdict cache; a missing or unparseable file is an
 /// empty cache, never a gate (the page-open check refills it).
-fn load_digest_cache_at(
-    path: &std::path::Path,
-) -> std::collections::BTreeMap<String, String> {
+fn load_digest_cache_at(path: &std::path::Path) -> std::collections::BTreeMap<String, String> {
     std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -10111,7 +10137,10 @@ fn load_digest_cache_at(
 
 /// Persist the digest verdict cache: tmp plus rename, so a crash
 /// mid-write cannot half-write it.
-fn save_digest_cache_at(path: &std::path::Path, cache: &std::collections::BTreeMap<String, String>) {
+fn save_digest_cache_at(
+    path: &std::path::Path,
+    cache: &std::collections::BTreeMap<String, String>,
+) {
     let Ok(json) = serde_json::to_vec(cache) else {
         return;
     };
@@ -10268,8 +10297,7 @@ fn handover_authorized(app: &StoreApp, from: &str) -> bool {
 /// match the row's channel (same-branch updates only), both versions
 /// must be known, and the remote's strictly newer by the numeric rule.
 fn update_available(app: &StoreApp, installed: &InstalledInfo) -> bool {
-    if app.branch.as_deref().unwrap_or("stable")
-        != installed.branch.as_deref().unwrap_or("stable")
+    if app.branch.as_deref().unwrap_or("stable") != installed.branch.as_deref().unwrap_or("stable")
     {
         return false;
     }
@@ -10303,7 +10331,10 @@ mod tests {
         // not a scheme, not an app id, unknown path: nothing opens
         assert_eq!(parse_deep_link("https://orchard.rocks/app/x.y.Z"), None);
         assert_eq!(parse_deep_link("orchard://app/nodot"), None);
-        assert_eq!(parse_deep_link("orchard://runtime/org.freedesktop.Platform"), None);
+        assert_eq!(
+            parse_deep_link("orchard://runtime/org.freedesktop.Platform"),
+            None
+        );
         // a publisher-less empty query is still a plain app link
         assert_eq!(
             parse_deep_link("orchard://app/x.y.Z?publisher="),
@@ -10324,7 +10355,8 @@ mod tests {
     }
 
     #[test]
-    fn digest_cache_round_trips() {        let path =
+    fn digest_cache_round_trips() {
+        let path =
             std::env::temp_dir().join(format!("orchard-digests-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut cache = load_digest_cache_at(&path);
@@ -10336,9 +10368,7 @@ mod tests {
         save_digest_cache_at(&path, &cache);
         let reloaded = load_digest_cache_at(&path);
         assert_eq!(
-            reloaded
-                .get("ghcr.io/a/b|sha256:00")
-                .map(String::as_str),
+            reloaded.get("ghcr.io/a/b|sha256:00").map(String::as_str),
             Some("sha256:00")
         );
         let _ = std::fs::remove_file(&path);
@@ -10361,7 +10391,12 @@ mod tests {
         );
     }
 
-    fn listing(name: &str, title: &str, url: &str, options: &str) -> orchard_flatpak::RemoteListing {
+    fn listing(
+        name: &str,
+        title: &str,
+        url: &str,
+        options: &str,
+    ) -> orchard_flatpak::RemoteListing {
         orchard_flatpak::RemoteListing {
             name: name.into(),
             title: title.into(),
@@ -10432,7 +10467,12 @@ mod tests {
     #[test]
     fn extra_channels_filter_and_dedupe() {
         let listings = vec![
-            listing("flathub", "Flathub", "https://dl.flathub.org/repo/", "system"),
+            listing(
+                "flathub",
+                "Flathub",
+                "https://dl.flathub.org/repo/",
+                "system",
+            ),
             // user install of the built-in: same name, not an extra
             listing("flathub", "Flathub", "https://dl.flathub.org/repo/", "user"),
             // the Orchard native remote never renders as an AppStream
@@ -10454,7 +10494,12 @@ mod tests {
             ),
             // a user-install-only remote: queryable, user scope
             listing("rvgl", "RVGL", "https://rvgl.example/repo", "user"),
-            listing("flatpark", "FlatPark", "https://flatpark.org/repo", "system"),
+            listing(
+                "flatpark",
+                "FlatPark",
+                "https://flatpark.org/repo",
+                "system",
+            ),
         ];
         let extras = extra_channels(&listings);
         let names: Vec<&str> = extras.iter().map(|c| c.remote.as_str()).collect();
@@ -10471,7 +10516,12 @@ mod tests {
     #[test]
     fn flathub_channel_takes_title_and_scope_from_enumeration() {
         let both = vec![
-            listing("flathub", "Flathub", "https://dl.flathub.org/repo/", "system"),
+            listing(
+                "flathub",
+                "Flathub",
+                "https://dl.flathub.org/repo/",
+                "system",
+            ),
             listing("flathub", "Flathub", "https://dl.flathub.org/repo/", "user"),
         ];
         let channel = flathub_channel(&both);
@@ -10490,7 +10540,6 @@ mod tests {
         assert!(!fallback.user_scope);
         assert_eq!(fallback.title, "Flathub");
     }
-
 
     /// A minimal publisher-channel row for order tests.
     fn dated_app(name: &str, date: Option<&str>) -> StoreApp {
@@ -10569,10 +10618,7 @@ mod tests {
         let undated = dated_app("App", None);
         // an arrived date outranks a future one, even though the
         // future date is numerically larger
-        assert_eq!(
-            date_order(&past, &future, today),
-            std::cmp::Ordering::Less
-        );
+        assert_eq!(date_order(&past, &future, today), std::cmp::Ordering::Less);
         // a future-only app ranks as undated: same name, so a tie
         assert_eq!(
             date_order(&future, &undated, today),
@@ -10596,15 +10642,13 @@ mod tests {
     }
 
     #[test]
-    fn version_outdated_numeric_compare() {        assert!(version_outdated("0.5.21", "0.5.22"));
+    fn version_outdated_numeric_compare() {
+        assert!(version_outdated("0.5.21", "0.5.22"));
         assert!(version_outdated("1.2.9", "1.2.10"));
         assert!(!version_outdated("0.5.22", "0.5.22"));
         assert!(!version_outdated("0.5.23", "0.5.22"));
         // flatpak deploy suffixes must not read as updates
-        assert!(!version_outdated(
-            "1.2.95.453.g0eeebbed",
-            "1.2.95.453"
-        ));
+        assert!(!version_outdated("1.2.95.453.g0eeebbed", "1.2.95.453"));
         assert!(!version_outdated("1.23.2b", "1.23.2b-x"));
         assert!(!version_outdated("1.0", "1.0.0"));
         // trailing numeric components mean the remote moved ahead
@@ -10678,8 +10722,10 @@ mod tests {
         assert_ne!(same, catalog_fingerprint(std::slice::from_ref(&dated)));
         let mut relocated = app.clone();
         relocated.oci_assets = Some(vec![orchard_core::oci_asset::BlobAsset {
-            sha256: "a".repeat(64), url: "https://first.example/blob".into(),
-            mime: "application/vnd.oci.image.config.v1+json".into(), size: 42,
+            sha256: "a".repeat(64),
+            url: "https://first.example/blob".into(),
+            mime: "application/vnd.oci.image.config.v1+json".into(),
+            size: 42,
         }]);
         let old = catalog_fingerprint(std::slice::from_ref(&relocated));
         relocated.oci_assets.as_mut().unwrap()[0].url = "https://second.example/blob".into();
@@ -10903,8 +10949,14 @@ mod tests {
         first_seen.insert("fresh".to_string(), 0);
         // the fresh key is first seen a minute before now; the other
         // key is absent from the table, which means unknown, not new
-        let aggregate =
-            reviews_aggregate(&reviews, None, &first_seen, 60, &Default::default(), &Default::default());
+        let aggregate = reviews_aggregate(
+            &reviews,
+            None,
+            &first_seen,
+            60,
+            &Default::default(),
+            &Default::default(),
+        );
         assert_eq!(aggregate.average, Some(3.0));
         assert_eq!(aggregate.counted, 2);
         assert_eq!(aggregate.new_keys, 1);
@@ -10927,7 +10979,8 @@ mod tests {
     }
 
     #[test]
-    fn circle_reviews_are_counted_and_averaged() {        let reviews = vec![
+    fn circle_reviews_are_counted_and_averaged() {
+        let reviews = vec![
             trust_review("friend", Some(4.0)),
             trust_review("stranger", Some(1.0)),
             trust_review("mute", None),
@@ -10937,8 +10990,14 @@ mod tests {
         follows.insert("mute".to_string());
         let mut first_seen = std::collections::BTreeMap::new();
         first_seen.insert("friend".to_string(), 0);
-        let aggregate =
-            reviews_aggregate(&reviews, None, &first_seen, 60, &follows, &Default::default());
+        let aggregate = reviews_aggregate(
+            &reviews,
+            None,
+            &first_seen,
+            60,
+            &follows,
+            &Default::default(),
+        );
         assert_eq!(aggregate.circle, 2);
         assert_eq!(aggregate.circle_average, Some(4.0));
         // the global aggregate is unchanged by the circle lens
@@ -10979,7 +11038,9 @@ mod tests {
 
     #[test]
     fn profile_bits_parses_display_fields() {
-        let bits = ProfileBits::parse(r#"{"name":"Marta","picture":"https://x/m.png","nip05":"marta@x.org"}"#);
+        let bits = ProfileBits::parse(
+            r#"{"name":"Marta","picture":"https://x/m.png","nip05":"marta@x.org"}"#,
+        );
         assert_eq!(bits.name.as_deref(), Some("Marta"));
         assert_eq!(bits.picture.as_deref(), Some("https://x/m.png"));
         assert_eq!(bits.nip05.as_deref(), Some("marta@x.org"));
@@ -11057,19 +11118,20 @@ mod tests {
         let mut graph = std::collections::BTreeMap::new();
         graph.insert(
             "friend".to_string(),
-            vec![
-                "twohop".to_string(),
-                "me".to_string(),
-                "mute".to_string(),
-            ],
+            vec!["twohop".to_string(), "me".to_string(), "mute".to_string()],
         );
         let two = circle2_set(&follows, &graph, Some("me"));
-        assert_eq!(two, std::collections::HashSet::from_iter(["twohop".to_string()]));
+        assert_eq!(
+            two,
+            std::collections::HashSet::from_iter(["twohop".to_string()])
+        );
 
         // the aggregate counts a two-hop review in circle2, not circle
-        let reviews = vec![trust_review("twohop", Some(3.0)), trust_review("stranger", Some(2.0))];
-        let aggregate =
-            reviews_aggregate(&reviews, None, &Default::default(), 0, &follows, &two);
+        let reviews = vec![
+            trust_review("twohop", Some(3.0)),
+            trust_review("stranger", Some(2.0)),
+        ];
+        let aggregate = reviews_aggregate(&reviews, None, &Default::default(), 0, &follows, &two);
         assert_eq!(aggregate.circle, 0);
         assert_eq!(aggregate.circle2, 1);
         assert_eq!(aggregate.counted, 2);
@@ -11097,10 +11159,7 @@ mod tests {
         );
         // everything else on stdout parses to nothing
         assert_eq!(parse_progress_line("Installation complete."), None);
-        assert_eq!(
-            parse_progress_line("com.orchard.Hello permissions:"),
-            None
-        );
+        assert_eq!(parse_progress_line("com.orchard.Hello permissions:"), None);
         assert_eq!(
             parse_progress_line(" 1.\tcom.orchard.Hello\tstable\ti\thello-origin\t0 bytes"),
             None
@@ -11111,7 +11170,10 @@ mod tests {
     #[test]
     fn stage_wording_maps_known_labels_and_keeps_unknown() {
         assert_eq!(stage_text("Downloading", "ghcr.io"), "Pulling from ghcr.io");
-        assert_eq!(stage_text("Downloading metadata", "flathub"), "Pulling from flathub");
+        assert_eq!(
+            stage_text("Downloading metadata", "flathub"),
+            "Pulling from flathub"
+        );
         assert_eq!(stage_text("Downloading", ""), "Pulling");
         assert_eq!(stage_text("Installing", "ghcr.io"), "Deploying");
         assert_eq!(stage_text("Deploying", "flathub"), "Deploying");

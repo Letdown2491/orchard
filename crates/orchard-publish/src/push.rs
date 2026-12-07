@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use anyhow::{bail, Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 
 use orchard_core::oci::sha256_digest;
 
@@ -41,8 +41,9 @@ pub fn push_layout(registry_repo: &str, tag: &str, layout: &Path) -> Result<Stri
     let token = bearer_token(&agent, &base, repository)?;
 
     // which blobs the index references: config, layers, and the manifest
-    let index: serde_json::Value = serde_json::from_slice(&std::fs::read(layout.join("index.json"))?)
-        .context("reading layout index.json")?;
+    let index: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(layout.join("index.json"))?)
+            .context("reading layout index.json")?;
     let manifest_digest = index["manifests"][0]["digest"]
         .as_str()
         .context("layout index without manifest digest")?
@@ -63,11 +64,23 @@ pub fn push_layout(registry_repo: &str, tag: &str, layout: &Path) -> Result<Stri
 
     for digest in &referenced {
         if blob_present(&agent, &base, repository, digest, token.as_deref())? {
-            println!("  {registry}: blob {} already present", &digest[..19.min(digest.len())]);
+            println!(
+                "  {registry}: blob {} already present",
+                &digest[..19.min(digest.len())]
+            );
             continue;
         }
-        upload_blob(&agent, &base, repository, &read_blob(layout, digest)?, token.as_deref())?;
-        println!("  {registry}: pushed blob {}", &digest[..19.min(digest.len())]);
+        upload_blob(
+            &agent,
+            &base,
+            repository,
+            &read_blob(layout, digest)?,
+            token.as_deref(),
+        )?;
+        println!(
+            "  {registry}: pushed blob {}",
+            &digest[..19.min(digest.len())]
+        );
     }
 
     // 201 with an empty body on success; ureq already turned 4xx/5xx
@@ -82,7 +95,9 @@ pub fn push_layout(registry_repo: &str, tag: &str, layout: &Path) -> Result<Stri
 
     // read back by digest: the pin must be what the registry serves
     let served = agent
-        .get(&format!("{base}/v2/{repository}/manifests/{manifest_digest}"))
+        .get(&format!(
+            "{base}/v2/{repository}/manifests/{manifest_digest}"
+        ))
         .set("Accept", MEDIA_MANIFEST)
         .set_bearer(token.as_deref())
         .call()
@@ -184,13 +199,20 @@ fn bearer_token(agent: &ureq::Agent, base: &str, repository: &str) -> Result<Opt
                 "{}?service={}&scope=repository:{repository}:pull,push",
                 challenge.realm, challenge.service,
             );
-            if let Some(account) = std::env::var("ORCHARD_REGISTRY_USER").ok().filter(|value| !value.is_empty()) {
+            if let Some(account) = std::env::var("ORCHARD_REGISTRY_USER")
+                .ok()
+                .filter(|value| !value.is_empty())
+            {
                 url.push_str(&format!("&account={account}"));
             }
             let mut request = agent.get(&url);
             if let (Some(user), Some(pass)) = (
-                std::env::var("ORCHARD_REGISTRY_USER").ok().filter(|value| !value.is_empty()),
-                std::env::var("ORCHARD_REGISTRY_PASSWORD").ok().filter(|value| !value.is_empty()),
+                std::env::var("ORCHARD_REGISTRY_USER")
+                    .ok()
+                    .filter(|value| !value.is_empty()),
+                std::env::var("ORCHARD_REGISTRY_PASSWORD")
+                    .ok()
+                    .filter(|value| !value.is_empty()),
             ) {
                 request = request.set("Authorization", &basic_auth(&user, &pass));
             }
@@ -289,7 +311,10 @@ mod tests {
 
     #[test]
     fn scheme_wins_over_localhost_default() {
-        assert_eq!(registry_base("localhost:5000", None), "http://localhost:5000");
+        assert_eq!(
+            registry_base("localhost:5000", None),
+            "http://localhost:5000"
+        );
         assert_eq!(registry_base("ghcr.io", None), "https://ghcr.io");
         assert_eq!(
             registry_base("localhost:5000", Some("https")),
@@ -300,10 +325,9 @@ mod tests {
     #[test]
     fn challenge_parses_realm_and_service() {
         // ghcr.io's exact shape
-        let challenge = parse_bearer_challenge(
-            "Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\"",
-        )
-        .expect("parses");
+        let challenge =
+            parse_bearer_challenge("Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\"")
+                .expect("parses");
         assert_eq!(challenge.realm, "https://ghcr.io/token");
         assert_eq!(challenge.service, "ghcr.io");
         // scope may or may not ride along; we always request our own
@@ -371,29 +395,51 @@ pub fn manifest_url(registry_repo: &str, digest: &str) -> Result<String> {
         (Some("https"), rest)
     } else if let Some(rest) = registry_repo.strip_prefix("http://") {
         (Some("http"), rest)
-    } else { (None, registry_repo) };
-    let (registry, repository) = rest.split_once('/').context("registry needs host/repository")?;
-    Ok(format!("{}/v2/{repository}/manifests/{digest}", registry_base(registry, scheme)))
+    } else {
+        (None, registry_repo)
+    };
+    let (registry, repository) = rest
+        .split_once('/')
+        .context("registry needs host/repository")?;
+    Ok(format!(
+        "{}/v2/{repository}/manifests/{digest}",
+        registry_base(registry, scheme)
+    ))
 }
 
 /// Config and layer endpoints share the registry repository and blob digest.
 pub fn blob_url(registry_repo: &str, digest: &str) -> Result<String> {
     let url = manifest_url(registry_repo, digest)?;
-    let (base, hash) = url.rsplit_once("/manifests/").context("missing manifest endpoint")?;
+    let (base, hash) = url
+        .rsplit_once("/manifests/")
+        .context("missing manifest endpoint")?;
     Ok(format!("{base}/blobs/{hash}"))
 }
 
 /// Convert an immutable registry manifest URL into the location v0.2.0 reads.
 /// Direct blob hosts cannot provide this registry compatibility path.
 pub fn legacy_location(url: &str, hash: &str) -> Result<String> {
-    let (scheme, rest) = url.split_once("://").context("manifest URL needs a scheme")?;
-    if !matches!(scheme, "http" | "https") { bail!("manifest URL must use HTTP or HTTPS"); }
-    let (host, path) = rest.split_once("/v2/").context("--legacy-oci requires registry manifest URLs")?;
-    let (repository, digest) = path.rsplit_once("/manifests/").context("--legacy-oci requires registry manifest URLs")?;
-    if host.is_empty() || repository.is_empty() || orchard_core::oci_asset::hash_hex(digest)? != hash {
+    let (scheme, rest) = url
+        .split_once("://")
+        .context("manifest URL needs a scheme")?;
+    if !matches!(scheme, "http" | "https") {
+        bail!("manifest URL must use HTTP or HTTPS");
+    }
+    let (host, path) = rest
+        .split_once("/v2/")
+        .context("--legacy-oci requires registry manifest URLs")?;
+    let (repository, digest) = path
+        .rsplit_once("/manifests/")
+        .context("--legacy-oci requires registry manifest URLs")?;
+    if host.is_empty()
+        || repository.is_empty()
+        || orchard_core::oci_asset::hash_hex(digest)? != hash
+    {
         bail!("legacy registry location differs from manifest asset");
     }
-    Ok(format!("docker://{scheme}://{host}/{repository}@sha256:{hash}"))
+    Ok(format!(
+        "docker://{scheme}://{host}/{repository}@sha256:{hash}"
+    ))
 }
 
 #[cfg(test)]
@@ -402,9 +448,21 @@ mod transition_tests {
     #[test]
     fn legacy_location_requires_a_matching_registry_manifest() {
         let hash = "a".repeat(64);
-        assert_eq!(legacy_location(&format!("https://ghcr.io/v2/owner/app/manifests/sha256:{hash}"), &hash).unwrap(),
-            format!("docker://https://ghcr.io/owner/app@sha256:{hash}"));
+        assert_eq!(
+            legacy_location(
+                &format!("https://ghcr.io/v2/owner/app/manifests/sha256:{hash}"),
+                &hash
+            )
+            .unwrap(),
+            format!("docker://https://ghcr.io/owner/app@sha256:{hash}")
+        );
         assert!(legacy_location(&format!("https://blossom.example/{hash}"), &hash).is_err());
-        assert!(legacy_location(&format!("https://ghcr.io/v2/owner/app/manifests/sha256:{hash}"), &"b".repeat(64)).is_err());
+        assert!(
+            legacy_location(
+                &format!("https://ghcr.io/v2/owner/app/manifests/sha256:{hash}"),
+                &"b".repeat(64)
+            )
+            .is_err()
+        );
     }
 }

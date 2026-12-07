@@ -8,7 +8,7 @@
 //! Rating is 0.0 to 5.0 (omit the tag with --no-rating). Without
 //! --nsec an ephemeral key is generated (printed once, then gone).
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use nostr::prelude::*;
 use orchard_nostr::relay;
 
@@ -33,8 +33,11 @@ fn run() -> Result<()> {
     let mut rating: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
     while let Some(flag) = values.next() {
-        let mut next =
-            || values.next().ok_or_else(|| anyhow::anyhow!("missing value for {flag}"));
+        let mut next = || {
+            values
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
+        };
         match flag.as_str() {
             "--nsec" => nsec = Some(next()?),
             "--relay" => relays = vec![next()?],

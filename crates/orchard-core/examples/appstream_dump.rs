@@ -8,7 +8,10 @@ use std::time::Instant;
 
 fn main() -> anyhow::Result<()> {
     if std::env::args().nth(3).is_some() {
-        return probe(&std::env::args().nth(1).unwrap(), &std::env::args().nth(3).unwrap().trim_start_matches("--"));
+        return probe(
+            &std::env::args().nth(1).unwrap(),
+            &std::env::args().nth(3).unwrap().trim_start_matches("--"),
+        );
     }
     let path = std::env::args()
         .nth(1)
@@ -29,7 +32,10 @@ fn main() -> anyhow::Result<()> {
         apps.len()
     );
     for app in apps.iter().take(5) {
-        println!("  {}: {} - {} ({:?})", app.id, app.name, app.summary, app.version);
+        println!(
+            "  {}: {} - {} ({:?})",
+            app.id, app.name, app.summary, app.version
+        );
     }
     Ok(())
 }
@@ -40,8 +46,14 @@ fn probe(path: &str, id: &str) -> anyhow::Result<()> {
     let path = Path::new(path);
     let icons = path.parent().unwrap().join("icons");
     let apps = orchard_core::appstream::load(path, &icons)?;
-    let app = apps.iter().find(|a| a.id == id).ok_or_else(|| anyhow::anyhow!("no {id}"))?;
-    println!("version={:?} date={:?} home={:?}", app.version, app.release_date, app.homepage);
+    let app = apps
+        .iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| anyhow::anyhow!("no {id}"))?;
+    println!(
+        "version={:?} date={:?} home={:?}",
+        app.version, app.release_date, app.homepage
+    );
     for line in app.description.as_deref().unwrap_or("").lines() {
         println!("LINE| {line}");
     }

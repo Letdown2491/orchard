@@ -8,7 +8,7 @@
 //! Without --nsec an ephemeral key is generated (printed once, then
 //! gone).
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use nostr::prelude::*;
 use orchard_nostr::relay;
 
@@ -33,8 +33,11 @@ fn run() -> Result<()> {
     let mut revoke = false;
     let mut positional: Vec<String> = Vec::new();
     while let Some(flag) = values.next() {
-        let mut next =
-            || values.next().ok_or_else(|| anyhow::anyhow!("missing value for {flag}"));
+        let mut next = || {
+            values
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
+        };
         match flag.as_str() {
             "--nsec" => nsec = Some(next()?),
             "--relay" => relays = vec![next()?],
@@ -46,9 +49,7 @@ fn run() -> Result<()> {
         2 => (positional[0].clone(), Some(positional[1].clone())),
         1 if revoke => (positional[0].clone(), None),
         _ => {
-            bail!(
-                "usage: migrate --nsec <hex> [--revoke] <app-id> <successor pubkey hex or npub>"
-            );
+            bail!("usage: migrate --nsec <hex> [--revoke] <app-id> <successor pubkey hex or npub>");
         }
     };
     let successor = successor

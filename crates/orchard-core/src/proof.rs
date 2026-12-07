@@ -55,7 +55,10 @@ mod tests {
         // an npub line passes through as its own kind: the consumer
         // converts through the nostr codec
         let npub = "npub1wqmqjss4wszcywfjhmgxvjq4jsm3cjsm5u9qk7zqzeuflqhv4cvsdpzmx2".to_string();
-        let body = format!("# header\n{key_a}\n\n0xCD34{}\n{npub}\ntalk\n", "ef56".repeat(15));
+        let body = format!(
+            "# header\n{key_a}\n\n0xCD34{}\n{npub}\ntalk\n",
+            "ef56".repeat(15)
+        );
         assert_eq!(
             parse_proof_keys(&body),
             Some(vec![

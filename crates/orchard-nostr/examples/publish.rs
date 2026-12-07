@@ -19,7 +19,7 @@
 //!       --channel stable --notes "What changed."
 //!       --author-name "Example Dev" --nip05 dev@example.com
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use nostr::prelude::*;
 use orchard_nostr::events::{self, Asset, Listing, Profile, Release};
 use orchard_nostr::relay;
@@ -78,7 +78,9 @@ fn parse_args() -> Result<Args> {
     let mut arch = "linux-x86_64".to_string();
     while let Some(flag) = values.next() {
         let mut next = || {
-            values.next().ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
+            values
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
         };
         match flag.as_str() {
             "--nsec" => nsec = Some(next()?),
@@ -194,7 +196,11 @@ fn run() -> Result<()> {
         signed.push(events::sign_profile(
             &keys,
             &Profile {
-                name: Some(args.author_name.clone().unwrap_or_else(|| args.name.clone())),
+                name: Some(
+                    args.author_name
+                        .clone()
+                        .unwrap_or_else(|| args.name.clone()),
+                ),
                 nip05: args.nip05.clone(),
             },
         )?);

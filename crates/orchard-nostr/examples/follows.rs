@@ -8,7 +8,7 @@
 //! Without --nsec an ephemeral key is generated (printed once, then
 //! gone).
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use nostr::prelude::*;
 use orchard_nostr::relay;
 
@@ -32,7 +32,11 @@ fn run() -> Result<()> {
     }];
     let mut follows = Vec::new();
     while let Some(flag) = values.next() {
-        let mut next = || values.next().ok_or_else(|| anyhow::anyhow!("missing value for {flag}"));
+        let mut next = || {
+            values
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("missing value for {flag}"))
+        };
         match flag.as_str() {
             "--nsec" => nsec = Some(next()?),
             "--relay" => relays = vec![next()?],
@@ -72,6 +76,10 @@ fn run() -> Result<()> {
     for relay_url in &relays {
         relay::send(relay_url, &[event.clone()])?;
     }
-    println!("contact list published: follows {} key{}", follows.len(), if follows.len() == 1 { "" } else { "s" });
+    println!(
+        "contact list published: follows {} key{}",
+        follows.len(),
+        if follows.len() == 1 { "" } else { "s" }
+    );
     Ok(())
 }

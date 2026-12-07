@@ -92,16 +92,11 @@ impl SettingsHandle {
     pub fn load(path: PathBuf) -> Self {
         let mut settings = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| {
-                serde_json::from_slice::<Settings>(&bytes).ok()
-            })
+            .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
             .unwrap_or_default();
         settings.flathub_source = true;
         settings.orchard_source = true;
-        if !matches!(
-            settings.update_checks.as_str(),
-            "off" | "hourly" | "daily"
-        ) {
+        if !matches!(settings.update_checks.as_str(), "off" | "hourly" | "daily") {
             settings.update_checks = "daily".into();
         }
         Self {
@@ -163,7 +158,8 @@ mod tests {
         // a pre-lock file: either channel turned off, the retired
         // launch cadence baked in by an older version's full-struct
         // save
-        let path = std::env::temp_dir().join(format!("orchard-settings-lock-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("orchard-settings-lock-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         std::fs::write(
             &path,
@@ -179,7 +175,8 @@ mod tests {
 
     #[test]
     fn update_persists_and_round_trips() {
-        let path = std::env::temp_dir().join(format!("orchard-settings-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("orchard-settings-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let handle = SettingsHandle::load(path.clone());
         handle.update(|s| {

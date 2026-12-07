@@ -26,10 +26,7 @@ fn load_catalog(path_arg: Option<String>) -> anyhow::Result<CatalogFile> {
         candidates.push(std::path::PathBuf::from(data).join("orchard/catalog.json"));
     }
     if let Some(home) = std::env::var_os("HOME") {
-        candidates.push(
-            std::path::PathBuf::from(home)
-                .join(".local/share/orchard/catalog.json"),
-        );
+        candidates.push(std::path::PathBuf::from(home).join(".local/share/orchard/catalog.json"));
     }
 
     for path in &candidates {
@@ -52,7 +49,10 @@ fn load_catalog(path_arg: Option<String>) -> anyhow::Result<CatalogFile> {
     // this base and persist beside it. Only an explicitly named missing
     // file is an error.
     eprintln!("no catalog file; starting empty (relays merge over this base)");
-    Ok(CatalogFile { version: 1, apps: Vec::new() })
+    Ok(CatalogFile {
+        version: 1,
+        apps: Vec::new(),
+    })
 }
 
 /// The settings: the same file the client uses, so the standalone
@@ -81,13 +81,17 @@ async fn main() -> anyhow::Result<()> {
             continue;
         }
         let Some(value) = args.next() else {
-            anyhow::bail!("flag {arg} wants a value; usage: orchard-indexd [--listen HOST:PORT] [--relays URLS] [--public-url URL] [catalog.json]")
+            anyhow::bail!(
+                "flag {arg} wants a value; usage: orchard-indexd [--listen HOST:PORT] [--relays URLS] [--public-url URL] [catalog.json]"
+            )
         };
         match arg.as_str() {
             "--listen" => listen = Some(value),
             "--relays" => relays = Some(value),
             "--public-url" => public_url = Some(value),
-            other => anyhow::bail!("unknown flag {other}; usage: orchard-indexd [--listen HOST:PORT] [--relays URLS] [--public-url URL] [catalog.json]"),
+            other => anyhow::bail!(
+                "unknown flag {other}; usage: orchard-indexd [--listen HOST:PORT] [--relays URLS] [--public-url URL] [catalog.json]"
+            ),
         }
     }
 
@@ -116,9 +120,9 @@ async fn main() -> anyhow::Result<()> {
 
     let cache = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| {
-            std::path::PathBuf::from(home).join(".local/share")
-        }))
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/share"))
+        })
         .map(|data| data.join("orchard/nostr-events.json"));
 
     println!("orchard-indexd serving on http://{addr}");

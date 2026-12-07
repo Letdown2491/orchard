@@ -13,9 +13,7 @@ fn main() -> anyhow::Result<()> {
     let location_text = args
         .next()
         .expect("usage: oci_fetch <location> <pinned-digest|-> <dest-dir>");
-    let pinned_text = args
-        .next()
-        .expect("pinned digest, or - for none");
+    let pinned_text = args.next().expect("pinned digest, or - for none");
     let dest = args.next().expect("dest dir");
     let pinned = if pinned_text == "-" {
         None

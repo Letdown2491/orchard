@@ -51,8 +51,8 @@ pub fn build(
 ) -> Result<Built> {
     let metadata_bytes = std::fs::read(tree.join("metadata"))
         .with_context(|| format!("reading {}", tree.join("metadata").display()))?;
-    let metadata_ini = String::from_utf8(metadata_bytes.clone())
-        .with_context(|| "metadata ini is not utf-8")?;
+    let metadata_ini =
+        String::from_utf8(metadata_bytes.clone()).with_context(|| "metadata ini is not utf-8")?;
 
     let tar_bytes = build_layer_tar(tree, app_id, version)?;
     let gz_bytes = gzip(&tar_bytes)?;
@@ -114,7 +114,9 @@ pub fn build(
         (&layer_digest, gz_bytes),
         (&manifest_digest, manifest_bytes),
     ] {
-        let dest = layout.join("blobs/sha256").join(digest.trim_start_matches("sha256:"));
+        let dest = layout
+            .join("blobs/sha256")
+            .join(digest.trim_start_matches("sha256:"));
         std::fs::create_dir_all(dest.parent().unwrap())?;
         std::fs::write(dest, blob)?;
     }
@@ -129,7 +131,10 @@ pub fn build(
             }],
         }))?,
     )?;
-    std::fs::write(layout.join("oci-layout"), "{\"imageLayoutVersion\":\"1.0.0\"}\n")?;
+    std::fs::write(
+        layout.join("oci-layout"),
+        "{\"imageLayoutVersion\":\"1.0.0\"}\n",
+    )?;
 
     Ok(Built {
         manifest_digest,
@@ -146,7 +151,11 @@ pub fn build(
 fn build_layer_tar(tree: &Path, app_id: &str, version: &str) -> Result<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
     for entry in sorted_children(tree)? {
-        add_path(&mut builder, &entry, &entry.file_name().unwrap().to_string_lossy())?;
+        add_path(
+            &mut builder,
+            &entry,
+            &entry.file_name().unwrap().to_string_lossy(),
+        )?;
     }
     // The appstream snippet: `flatpak list` reads the version column
     // from files/share/app-info/xmls/<app-id>.xml.gz in the deployed
@@ -210,8 +219,8 @@ fn add_path(builder: &mut tar::Builder<Vec<u8>>, path: &Path, arcname: &str) -> 
         header.set_size(0);
         // the link's own target, never the path it was read from: the
         // build host's path means nothing inside the sandbox
-        let target = std::fs::read_link(path)
-            .with_context(|| format!("reading link {}", path.display()))?;
+        let target =
+            std::fs::read_link(path).with_context(|| format!("reading link {}", path.display()))?;
         builder.append_link(&mut header, arcname, &target)?;
         return Ok(());
     }
@@ -221,12 +230,20 @@ fn add_path(builder: &mut tar::Builder<Vec<u8>>, path: &Path, arcname: &str) -> 
         header.set_size(0);
         builder.append_data(&mut header, arcname, std::io::empty())?;
         for child in sorted_children(path)? {
-            add_path(builder, &child, &format!("{arcname}/{}", child.file_name().unwrap().to_string_lossy()))?;
+            add_path(
+                builder,
+                &child,
+                &format!("{arcname}/{}", child.file_name().unwrap().to_string_lossy()),
+            )?;
         }
         return Ok(());
     }
     header.set_entry_type(tar::EntryType::Regular);
-    header.set_mode(if meta.mode() & 0o111 != 0 { 0o755 } else { 0o644 });
+    header.set_mode(if meta.mode() & 0o111 != 0 {
+        0o755
+    } else {
+        0o644
+    });
     header.set_size(meta.len());
     let file = std::fs::File::open(path)?;
     builder.append_data(&mut header, arcname, file)?;
@@ -245,7 +262,9 @@ fn sorted_children(path: &Path) -> Result<Vec<PathBuf>> {
 
 /// Gzip with mtime 0 so the layer digest is reproducible.
 fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut encoder = GzBuilder::new().mtime(0).write(Vec::new(), flate2::Compression::default());
+    let mut encoder = GzBuilder::new()
+        .mtime(0)
+        .write(Vec::new(), flate2::Compression::default());
     encoder.write_all(bytes)?;
     Ok(encoder.finish()?)
 }
@@ -297,7 +316,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("orchard-artifact-{}", std::process::id()));
         let tree = dir.join("tree");
         std::fs::create_dir_all(tree.join("files/bin")).unwrap();
-        std::fs::write(tree.join("metadata"), "[Application]\nname=com.x\nruntime=org.r/x/a\ncommand=x\n").unwrap();
+        std::fs::write(
+            tree.join("metadata"),
+            "[Application]\nname=com.x\nruntime=org.r/x/a\ncommand=x\n",
+        )
+        .unwrap();
         std::fs::write(tree.join("files/bin/x"), "#!/bin/sh\necho hi\n").unwrap();
         dir
     }
@@ -306,8 +329,26 @@ mod tests {
     fn build_is_deterministic_and_self_consistent() {
         let dir = demo_tree();
         let tree = dir.join("tree");
-        let a = build(&tree, &dir.join("layout-a"), "com.x", "1.0.0", "x86_64", "stable", None).unwrap();
-        let b = build(&tree, &dir.join("layout-b"), "com.x", "1.0.0", "x86_64", "stable", None).unwrap();
+        let a = build(
+            &tree,
+            &dir.join("layout-a"),
+            "com.x",
+            "1.0.0",
+            "x86_64",
+            "stable",
+            None,
+        )
+        .unwrap();
+        let b = build(
+            &tree,
+            &dir.join("layout-b"),
+            "com.x",
+            "1.0.0",
+            "x86_64",
+            "stable",
+            None,
+        )
+        .unwrap();
         // same tree, same bytes, same manifest digest
         assert_eq!(a.manifest_digest, b.manifest_digest);
         // the written blob hashes back to the digest in the index
@@ -318,7 +359,8 @@ mod tests {
         assert_eq!(sha256_digest(&manifest_bytes), a.manifest_digest);
         // verify() accepts the layout with the pin
         let report = orchard_core::oci::verify(
-            &orchard_core::oci::Location::parse(&format!("oci:{}", dir.join("layout-a").display())).unwrap(),
+            &orchard_core::oci::Location::parse(&format!("oci:{}", dir.join("layout-a").display()))
+                .unwrap(),
             Some(&a.manifest_digest),
         )
         .unwrap();
@@ -335,8 +377,8 @@ mod tests {
     /// followed, whether it dangles, loops or leaves the tree.
     #[test]
     fn symlinks_keep_their_targets_and_are_never_followed() {
-        let dir = std::env::temp_dir()
-            .join(format!("orchard-artifact-links-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("orchard-artifact-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let tree = dir.join("tree");
         let lib = tree.join("files/lib");

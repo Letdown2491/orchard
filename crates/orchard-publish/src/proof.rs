@@ -9,7 +9,7 @@
 //! the raw host resolves the default branch at read time, so no
 //! branch bookkeeping is needed here.
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 
 /// The `owner/repo` a manifest's repository tag names, when it is a
 /// github repo: the proof target. Other forges have no proof path
@@ -82,7 +82,10 @@ pub fn write_proof(repo: &str, pubkey_npub: &str, token: &str) -> Result<()> {
     // write (the matrix leg that runs first creates it): both are
     // success. Anything else is a denial.
     if !matches!(response.status(), 200 | 201) {
-        bail!("the forge answered {} writing the proof file", response.status());
+        bail!(
+            "the forge answered {} writing the proof file",
+            response.status()
+        );
     }
     Ok(())
 }

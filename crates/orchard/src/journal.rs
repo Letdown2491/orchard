@@ -53,9 +53,7 @@ pub fn reattach() {
     };
     let targets: Vec<i32> = [1, 2]
         .into_iter()
-        .filter(|&fd| {
-            dev_ino(fd).is_some_and(|(dev, ino)| is_journal_stream(&inherited, dev, ino))
-        })
+        .filter(|&fd| dev_ino(fd).is_some_and(|(dev, ino)| is_journal_stream(&inherited, dev, ino)))
         .collect();
     if targets.is_empty() {
         return;

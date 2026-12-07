@@ -25,8 +25,8 @@ struct Project {
 
 impl Project {
     fn new(name: &str, release: &str, publish: &str) -> Self {
-        let dir = std::env::temp_dir()
-            .join(format!("orchard-compat-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("orchard-compat-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("tree/files/bin")).unwrap();
         std::fs::create_dir_all(dir.join("tree/export")).unwrap();
@@ -75,7 +75,10 @@ tree = "tree"
     /// publishing environment leaking in.
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_orchard-publish"));
-        command.current_dir(&self.dir).arg("app.publish.toml").args(args);
+        command
+            .current_dir(&self.dir)
+            .arg("app.publish.toml")
+            .args(args);
         for name in [
             "ORCHARD_NSEC",
             "ORCHARD_PUBLISH_VERSION",
@@ -92,7 +95,8 @@ tree = "tree"
     }
 
     fn asset_json(&self, platform: &str) -> PathBuf {
-        self.dir.join(format!("out/com.example.App-{platform}.asset.json"))
+        self.dir
+            .join(format!("out/com.example.App-{platform}.asset.json"))
     }
 }
 
@@ -130,11 +134,18 @@ fn kinds(events: &[Event]) -> Vec<u16> {
 }
 
 fn of_kind(events: &[Event], kind: u16) -> Vec<&Event> {
-    events.iter().filter(|event| event.kind.as_u16() == kind).collect()
+    events
+        .iter()
+        .filter(|event| event.kind.as_u16() == kind)
+        .collect()
 }
 
 fn tags(event: &Event) -> Vec<Vec<String>> {
-    event.tags.iter().map(|tag| tag.as_slice().to_vec()).collect()
+    event
+        .tags
+        .iter()
+        .map(|tag| tag.as_slice().to_vec())
+        .collect()
 }
 
 fn values(event: &Event, name: &str) -> Vec<String> {
@@ -146,7 +157,11 @@ fn values(event: &Event, name: &str) -> Vec<String> {
 }
 
 fn pubkey(secret: &str) -> String {
-    Keys::parse(secret).unwrap().get_public_key().unwrap().to_string()
+    Keys::parse(secret)
+        .unwrap()
+        .get_public_key()
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -158,11 +173,20 @@ fn one_command_publish_prints_the_documented_events() {
     // manifest, config and layer assets, then the release and listing;
     // no profile unless the manifest asks for one
     assert_eq!(kinds(&events), [3063, 3063, 3063, 30063, 32267]);
-    assert!(events.iter().all(|event| event.pubkey.to_string() == pubkey(KEY_A)));
+    assert!(
+        events
+            .iter()
+            .all(|event| event.pubkey.to_string() == pubkey(KEY_A))
+    );
 
     for (index, event) in events[..3].iter().enumerate() {
         let names: Vec<_> = tags(event).into_iter().map(|tag| tag[0].clone()).collect();
-        assert_eq!(names, ["i", "x", "version", "f", "m", "T", "url", "size", "filename"]);
+        assert_eq!(
+            names,
+            [
+                "i", "x", "version", "f", "m", "T", "url", "size", "filename"
+            ]
+        );
         let endpoint = if index == 0 { "manifests" } else { "blobs" };
         assert_eq!(
             values(event, "url"),
@@ -176,13 +200,20 @@ fn one_command_publish_prints_the_documented_events() {
 
     let mut release = vec![
         vec!["d".to_string(), "com.example.App@1.0.0".into()],
-        vec!["a".into(), format!("32267:{}:com.example.App", pubkey(KEY_A))],
+        vec![
+            "a".into(),
+            format!("32267:{}:com.example.App", pubkey(KEY_A)),
+        ],
         vec!["i".into(), "com.example.App".into()],
         vec!["version".into(), "1.0.0".into()],
         vec!["c".into(), "stable".into()],
         vec!["f".into(), "linux-x86_64".into()],
     ];
-    release.extend(events[..3].iter().map(|e| vec!["e".into(), e.id.to_string()]));
+    release.extend(
+        events[..3]
+            .iter()
+            .map(|e| vec!["e".into(), e.id.to_string()]),
+    );
     assert_eq!(tags(&events[3]), release);
     assert_eq!(events[3].content, "What changed.");
 
@@ -241,7 +272,14 @@ fn a_local_publish_works_without_a_key() {
 fn environment_and_tag_overrides_still_apply() {
     let project = Project::new("env", "channel = \"beta\"", "tag = \"nightly\"");
     let mut args = OFFLINE.to_vec();
-    args.extend(["--tag", "other", "--out", "out", "--relays", "ws://127.0.0.1:1"]);
+    args.extend([
+        "--tag",
+        "other",
+        "--out",
+        "out",
+        "--relays",
+        "ws://127.0.0.1:1",
+    ]);
     let output = run(project
         .command(&args)
         .env("ORCHARD_NSEC", KEY_A)
@@ -274,15 +312,25 @@ fn prepared_architectures_publish_as_one_release() {
         assert!(output.stdout.is_empty());
         let name = format!("com.example.App-{platform}");
         for suffix in ["asset.json", "manifest.json", "oci.tgz"] {
-            assert!(project.dir.join(format!("out/{name}.{suffix}")).is_file(), "{suffix}");
+            assert!(
+                project.dir.join(format!("out/{name}.{suffix}")).is_file(),
+                "{suffix}"
+            );
         }
-        assert!(project.dir.join(format!("out/{name}.layout/index.json")).is_file());
+        assert!(
+            project
+                .dir
+                .join(format!("out/{name}.layout/index.json"))
+                .is_file()
+        );
     }
     // the signing job has the metadata files, not the tree or layouts
     std::fs::remove_dir_all(project.dir.join("tree")).unwrap();
     for platform in platforms {
         std::fs::remove_dir_all(
-            project.dir.join(format!("out/com.example.App-{platform}.layout")),
+            project
+                .dir
+                .join(format!("out/com.example.App-{platform}.layout")),
         )
         .unwrap();
     }
@@ -292,7 +340,10 @@ fn prepared_architectures_publish_as_one_release() {
     args.extend(["--asset", &paths[0], "--asset", &paths[1], "--legacy-oci"]);
     let output = run(project.command(&args).env("ORCHARD_NSEC", KEY_A));
     let events = events(&output);
-    assert_eq!(kinds(&events), [3063, 3063, 3063, 3063, 3063, 3063, 30063, 32267]);
+    assert_eq!(
+        kinds(&events),
+        [3063, 3063, 3063, 3063, 3063, 3063, 30063, 32267]
+    );
 
     let release = of_kind(&events, 30063)[0];
     assert_eq!(values(release, "f"), platforms);
@@ -302,7 +353,9 @@ fn prepared_architectures_publish_as_one_release() {
     for asset in of_kind(&events, 3063) {
         let hash = &values(asset, "x")[0];
         let expected: Vec<String> = if values(asset, "m")[0] == orchard_core::oci_asset::MIME {
-            vec![format!("docker://https://registry.example/owner/app@sha256:{hash}")]
+            vec![format!(
+                "docker://https://registry.example/owner/app@sha256:{hash}"
+            )]
         } else {
             vec![]
         };
@@ -323,8 +376,19 @@ fn schema_2_prepared_files_still_load() {
     assert_eq!(
         prepared.keys().map(String::as_str).collect::<Vec<_>>(),
         [
-            "app_id", "branch", "components", "filename", "layout", "mime", "package",
-            "platform", "schema", "sha256", "size", "url", "version",
+            "app_id",
+            "branch",
+            "components",
+            "filename",
+            "layout",
+            "mime",
+            "package",
+            "platform",
+            "schema",
+            "sha256",
+            "size",
+            "url",
+            "version",
         ]
     );
     assert_eq!(prepared["schema"], 2);
@@ -359,7 +423,10 @@ fn profile_settings_still_print_a_profile_offline() {
 fn explicit_http_registries_keep_working() {
     let project = Project::new("http", "", "");
     for (registry, base) in [
-        ("http://192.168.1.10:5000/app", "http://192.168.1.10:5000/v2/app/"),
+        (
+            "http://192.168.1.10:5000/app",
+            "http://192.168.1.10:5000/v2/app/",
+        ),
         ("localhost:5000/app", "http://localhost:5000/v2/app/"),
     ] {
         let args = ["--registry", registry, "--skip-push", "--skip-relays"];
@@ -398,8 +465,8 @@ fn workflow_names(workflow: &str, section: &str) -> BTreeMap<String, bool> {
 /// update them: none may disappear, and nothing new may be required.
 #[test]
 fn the_reusable_workflow_keeps_its_inputs_and_secrets() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.github/workflows/orchard-publish.yml");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/orchard-publish.yml");
     let workflow = std::fs::read_to_string(path).unwrap();
     for (section, required, optional) in [
         (

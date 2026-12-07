@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{div, prelude::*, px, relative, rgb, rgba, Div, ObjectFit, Rgba, SharedString};
+use gpui::{Div, ObjectFit, Rgba, SharedString, div, prelude::*, px, relative, rgb, rgba};
 
 use orchard_core::Risk;
 
@@ -181,7 +181,11 @@ pub fn rgb_to_hsl(rgb: u32) -> (f32, f32, f32) {
         return (0., 0., l);
     }
     let d = max - min;
-    let s = if l > 0.5 { d / (2. - max - min) } else { d / (max + min) };
+    let s = if l > 0.5 {
+        d / (2. - max - min)
+    } else {
+        d / (max + min)
+    };
     let h = if max == r {
         (g - b) / d + if g < b { 6. } else { 0. }
     } else if max == g {
@@ -317,7 +321,11 @@ pub fn job_pill(
     sweep: f32,
     armed: bool,
 ) -> gpui::Stateful<Div> {
-    let fg = if armed { warn() } else { risk_color(Risk::Medium) };
+    let fg = if armed {
+        warn()
+    } else {
+        risk_color(Risk::Medium)
+    };
     let (frac, offset) = match percent {
         Some(p) => (p.min(100) as f32 / 100., 0.),
         None => (0.22, sweep * 0.78),
@@ -404,33 +412,21 @@ pub fn button(
             .border_1()
             .border_color(divider())
             .text_color(text())
-            .hover(|style| {
-                style
-                    .bg(get(&SURFACE_HOVER))
-                    .border_color(text())
-            })
+            .hover(|style| style.bg(get(&SURFACE_HOVER)).border_color(text()))
             .child(label.to_string()),
         Tone::Danger => base
             .bg(tint(danger()))
             .border_1()
             .border_color(danger())
             .text_color(danger())
-            .hover(|style| {
-                style
-                    .bg(tint_strong(danger()))
-                    .border_color(danger())
-            })
+            .hover(|style| style.bg(tint_strong(danger())).border_color(danger()))
             .child(label.to_string()),
         Tone::Warn => base
             .bg(tint(warn()))
             .border_1()
             .border_color(warn())
             .text_color(warn())
-            .hover(|style| {
-                style
-                    .bg(tint_strong(warn()))
-                    .border_color(warn())
-            })
+            .hover(|style| style.bg(tint_strong(warn())).border_color(warn()))
             .child(label.to_string()),
     }
 }
@@ -451,12 +447,8 @@ pub fn app_icon(icon_path: Option<&std::path::Path>, name: &str, size: f32) -> g
         .overflow_hidden()
         .rounded_sm();
     if let Some(path) = icon_path {
-        tile.child(
-            gpui::img(path)
-                .size_full()
-                .object_fit(ObjectFit::Contain),
-        )
-        .into_any_element()
+        tile.child(gpui::img(path).size_full().object_fit(ObjectFit::Contain))
+            .into_any_element()
     } else {
         let initials: String = name
             .split_whitespace()
@@ -538,22 +530,14 @@ pub fn small_button(
             .border_1()
             .border_color(danger())
             .text_color(danger())
-            .hover(|style| {
-                style
-                    .bg(tint_strong(danger()))
-                    .border_color(danger())
-            })
+            .hover(|style| style.bg(tint_strong(danger())).border_color(danger()))
             .child(label.to_string()),
         Tone::Warn => base
             .bg(tint(warn()))
             .border_1()
             .border_color(warn())
             .text_color(warn())
-            .hover(|style| {
-                style
-                    .bg(tint_strong(warn()))
-                    .border_color(warn())
-            })
+            .hover(|style| style.bg(tint_strong(warn())).border_color(warn()))
             .child(label.to_string()),
     }
 }
@@ -564,7 +548,9 @@ mod tests {
 
     #[test]
     fn hsl_round_trips() {
-        for rgb in [0xFF0000, 0x00FF88, 0x89B4FA, 0x181825, 0xFFFFFF, 0x000000, 0xCDD6F4] {
+        for rgb in [
+            0xFF0000, 0x00FF88, 0x89B4FA, 0x181825, 0xFFFFFF, 0x000000, 0xCDD6F4,
+        ] {
             let (h, s, l) = rgb_to_hsl(rgb);
             assert_eq!(hsl_to_rgb(h, s, l), rgb & 0xFFFFFF, "round trip {rgb:#x}");
         }
@@ -576,7 +562,10 @@ mod tests {
         let selected_before = ROW_SELECTED.load(Ordering::Relaxed);
         set_accent(0xA6E3A1);
         let selected_after = ROW_SELECTED.load(Ordering::Relaxed);
-        assert_ne!(selected_before, selected_after, "selection follows the accent hue");
+        assert_ne!(
+            selected_before, selected_after,
+            "selection follows the accent hue"
+        );
         // restore the default look for other tests / later runs
         apply_palette(&Palette::default());
         assert_eq!(ROW_SELECTED.load(Ordering::Relaxed), selected_before);

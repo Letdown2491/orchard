@@ -6,9 +6,9 @@
 //! ([`permissions`]).
 
 pub mod appstream;
-pub mod oci_asset;
 pub mod model;
 pub mod oci;
+pub mod oci_asset;
 pub mod permissions;
 pub mod proof;
 pub mod settings;

@@ -66,10 +66,7 @@ impl IndexEntry {
     /// `app/com.example.Hello/x86_64/stable`.
     pub fn for_ref(flatpak_ref: &str, digest: String, size: u64) -> Self {
         let mut annotations = std::collections::BTreeMap::new();
-        annotations.insert(
-            ANNOTATION_FLATPAK_REF.to_string(),
-            flatpak_ref.to_string(),
-        );
+        annotations.insert(ANNOTATION_FLATPAK_REF.to_string(), flatpak_ref.to_string());
         Self {
             media_type: MANIFEST_MEDIA_TYPE.to_string(),
             digest,
@@ -79,7 +76,9 @@ impl IndexEntry {
     }
 
     pub fn flatpak_ref(&self) -> Option<&str> {
-        self.annotations.get(ANNOTATION_FLATPAK_REF).map(String::as_str)
+        self.annotations
+            .get(ANNOTATION_FLATPAK_REF)
+            .map(String::as_str)
     }
 }
 
@@ -340,41 +339,46 @@ fn spawn_graph_crawler(
 ) {
     std::thread::Builder::new()
         .name("orchard-graph".into())
-        .spawn(move || loop {
-            std::thread::sleep(GRAPH_TICK);
-            guarded("graph", || {
-                let urls = relay_sets(&settings).events;
-                let reviewers: Vec<String> = {
-                    let feed =
-                        feed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let mut seen: Vec<String> = Vec::new();
-                    for review in feed.reviews().reviews {
-                        if !seen.contains(&review.pubkey) {
-                            seen.push(review.pubkey);
+        .spawn(move || {
+            loop {
+                std::thread::sleep(GRAPH_TICK);
+                guarded("graph", || {
+                    let urls = relay_sets(&settings).events;
+                    let reviewers: Vec<String> = {
+                        let feed = feed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut seen: Vec<String> = Vec::new();
+                        for review in feed.reviews().reviews {
+                            if !seen.contains(&review.pubkey) {
+                                seen.push(review.pubkey);
+                            }
+                        }
+                        seen
+                    };
+                    if reviewers.is_empty() {
+                        return;
+                    }
+                    let pending = graph
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .pending(&reviewers, GRAPH_REFRESH);
+                    if pending.is_empty() {
+                        return;
+                    }
+                    for url in &urls {
+                        match orchard_nostr::relay::fetch_contact_lists(
+                            url,
+                            &pending,
+                            GRAPH_TIMEOUT,
+                        ) {
+                            Ok(found) => graph
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .absorb(found, &pending),
+                            Err(err) => eprintln!("graph: {url}: {err:#}"),
                         }
                     }
-                    seen
-                };
-                if reviewers.is_empty() {
-                    return;
-                }
-                let pending = graph
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .pending(&reviewers, GRAPH_REFRESH);
-                if pending.is_empty() {
-                    return;
-                }
-                for url in &urls {
-                    match orchard_nostr::relay::fetch_contact_lists(url, &pending, GRAPH_TIMEOUT) {
-                        Ok(found) => graph
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .absorb(found, &pending),
-                        Err(err) => eprintln!("graph: {url}: {err:#}"),
-                    }
-                }
-            })
+                })
+            }
         })
         .expect("spawning the graph crawler");
 }
@@ -389,7 +393,10 @@ fn spawn_graph_crawler(
 /// off to the refresh window instead of retrying every tick. The
 /// relay set re-resolves every tick, so relay settings apply live.
 /// Anonymous and read-only, like every fetch here.
-fn spawn_profile_crawler(settings: orchard_core::SettingsHandle, feed: Arc<Mutex<orchard_nostr::Feed>>) {
+fn spawn_profile_crawler(
+    settings: orchard_core::SettingsHandle,
+    feed: Arc<Mutex<orchard_nostr::Feed>>,
+) {
     std::thread::Builder::new()
         .name("orchard-profiles".into())
         .spawn(move || {
@@ -400,9 +407,7 @@ fn spawn_profile_crawler(settings: orchard_core::SettingsHandle, feed: Arc<Mutex
                 guarded("profiles", || {
                     let urls = relay_sets(&settings).social;
                     let pending: Vec<String> = {
-                        let feed = feed
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let feed = feed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         feed.crawl_keys()
                     }
                     .into_iter()
@@ -417,8 +422,11 @@ fn spawn_profile_crawler(settings: orchard_core::SettingsHandle, feed: Arc<Mutex
                             crawled.insert(key.clone(), now);
                         }
                         for url in &urls {
-                            match orchard_nostr::relay::fetch_profiles(url, &pending, PROFILE_TIMEOUT)
-                            {
+                            match orchard_nostr::relay::fetch_profiles(
+                                url,
+                                &pending,
+                                PROFILE_TIMEOUT,
+                            ) {
                                 Ok(events) => {
                                     let mut feed = feed
                                         .lock()
@@ -486,61 +494,59 @@ fn spawn_relay_supervisor(
                     // was the suspected actor in one unexplained
                     // client death, and a recurrence must be visible.
                     if reset.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                        eprintln!(
-                            "relays: cache clear, cycling {} threads",
-                            running.len()
-                        );
+                        eprintln!("relays: cache clear, cycling {} threads", running.len());
                         for stop in running.values() {
                             stop.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                         running.clear();
                     }
                     let urls = relay_sets(&settings).events;
-                running.retain(|url, stop| {
-                    if urls.contains(url) {
-                        true
-                    } else {
-                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                        // the thread is gone; its health row goes with
-                        // it, so the endpoint never serves a dead URL
-                        health_threads.lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .remove(url);
-                        false
-                    }
-                });
-                for url in urls {
-                    if running.contains_key(&url) {
-                        continue;
-                    }
-                    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    let relay_url = url.clone();
-                    let feed = Arc::clone(&feed);
-                    let thread_stop = Arc::clone(&stop);
-                    let relay_health = health_threads
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .entry(url.clone())
-                        .or_default()
-                        .clone();
-                    let spawned = std::thread::Builder::new()
-                        .name(format!("relay-{relay_url}"))
-                        .spawn(move || {
-                            orchard_nostr::relay::run_forever(
-                                &relay_url,
-                                feed,
-                                Arc::new(|| {}),
-                                thread_stop,
-                                relay_health,
-                            )
-                        });
-                    match spawned {
-                        Ok(_) => {
-                            running.insert(url, stop);
+                    running.retain(|url, stop| {
+                        if urls.contains(url) {
+                            true
+                        } else {
+                            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                            // the thread is gone; its health row goes with
+                            // it, so the endpoint never serves a dead URL
+                            health_threads
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .remove(url);
+                            false
                         }
-                        Err(_) => eprintln!("failed to spawn relay thread for {url}"),
+                    });
+                    for url in urls {
+                        if running.contains_key(&url) {
+                            continue;
+                        }
+                        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let relay_url = url.clone();
+                        let feed = Arc::clone(&feed);
+                        let thread_stop = Arc::clone(&stop);
+                        let relay_health = health_threads
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .entry(url.clone())
+                            .or_default()
+                            .clone();
+                        let spawned = std::thread::Builder::new()
+                            .name(format!("relay-{relay_url}"))
+                            .spawn(move || {
+                                orchard_nostr::relay::run_forever(
+                                    &relay_url,
+                                    feed,
+                                    Arc::new(|| {}),
+                                    thread_stop,
+                                    relay_health,
+                                )
+                            });
+                        match spawned {
+                            Ok(_) => {
+                                running.insert(url, stop);
+                            }
+                            Err(_) => eprintln!("failed to spawn relay thread for {url}"),
+                        }
                     }
-                }
                 });
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }
@@ -592,7 +598,9 @@ async fn index(
         .map(|app| {
             IndexEntry::for_ref(
                 &app.flatpak_ref,
-                app.digest.clone().unwrap_or_else(|| "sha256:unknown".into()),
+                app.digest
+                    .clone()
+                    .unwrap_or_else(|| "sha256:unknown".into()),
                 0,
             )
         })
@@ -802,7 +810,10 @@ pub struct FlatpakOciIndexImage {
     architecture: String,
     #[serde(rename = "Annotations")]
     annotations: std::collections::BTreeMap<String, String>,
-    #[serde(rename = "Labels", skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        rename = "Labels",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     labels: std::collections::BTreeMap<String, String>,
     #[serde(rename = "Tags")]
     tags: Vec<String>,
@@ -831,7 +842,11 @@ fn parse_registry_location(location: &str) -> Option<(String, String)> {
         .or_else(|| location.strip_prefix("https://"))?;
     // authority up to the first slash
     let (host, path) = rest.split_once('/')?;
-    let name = path.strip_prefix("v2/")?.split("/manifests/").next()?.to_string();
+    let name = path
+        .strip_prefix("v2/")?
+        .split("/manifests/")
+        .next()?
+        .to_string();
     if name.is_empty() {
         return None;
     }
@@ -889,8 +904,10 @@ async fn index_static(
                 "org.flatpak.metadata".to_string(),
                 app.metadata.clone().unwrap_or_default(),
             );
-            images.entry(repository.clone()).or_default().push(
-                FlatpakOciIndexImage {
+            images
+                .entry(repository.clone())
+                .or_default()
+                .push(FlatpakOciIndexImage {
                     digest: digest.clone(),
                     mediatype: MANIFEST_MEDIA_TYPE.to_string(),
                     os: "linux".to_string(),
@@ -898,8 +915,7 @@ async fn index_static(
                     annotations: Default::default(),
                     labels,
                     tags: vec![],
-                },
-            );
+                });
         }
     }
 
@@ -1229,8 +1245,11 @@ pub async fn serve(
     // the supervisor cycles the relay threads, whose fresh connections
     // re-subscribe and re-deliver
     let relays_reset = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let relays_health =
-        spawn_relay_supervisor(settings.clone(), Arc::clone(&feed), Arc::clone(&relays_reset));
+    let relays_health = spawn_relay_supervisor(
+        settings.clone(),
+        Arc::clone(&feed),
+        Arc::clone(&relays_reset),
+    );
     spawn_cache_writer(cache, Arc::clone(&feed));
     let graph = Arc::new(Mutex::new(GraphStore::default()));
     spawn_graph_crawler(settings.clone(), Arc::clone(&feed), Arc::clone(&graph));
@@ -1260,9 +1279,7 @@ pub async fn serve(
                 bound = Some(listener);
                 break;
             }
-            Err(err)
-                if err.kind() == std::io::ErrorKind::AddrInUse && attempt < 49 =>
-            {
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && attempt < 49 => {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
             Err(err) => return Err(err.into()),
@@ -1281,7 +1298,10 @@ fn load_cache(path: &Option<std::path::PathBuf>, feed: &Arc<Mutex<orchard_nostr:
         return;
     };
     let Ok(jsons) = serde_json::from_slice::<Vec<String>>(&bytes) else {
-        eprintln!("nostr cache {}: unparseable, starting empty", path.display());
+        eprintln!(
+            "nostr cache {}: unparseable, starting empty",
+            path.display()
+        );
         return;
     };
     let mut feed = feed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1336,9 +1356,7 @@ fn spawn_cache_writer(path: Option<std::path::PathBuf>, feed: Arc<Mutex<orchard_
                     // hold worth naming. When something did, trim to
                     // what the catalog can show before serializing.
                     let jsons = {
-                        let mut feed = feed
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut feed = feed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         if !feed.take_dirty() {
                             return;
                         }
@@ -1409,10 +1427,7 @@ mod tests {
         assert_eq!(store.pending(&reviewers, GRAPH_REFRESH).len(), 2);
 
         // one reviewer answered, the other absent: both stamp
-        store.absorb(
-            vec![("aaaa".into(), vec!["cccc".into()])],
-            &reviewers,
-        );
+        store.absorb(vec![("aaaa".into(), vec!["cccc".into()])], &reviewers);
         assert_eq!(store.pending(&reviewers, GRAPH_REFRESH).len(), 0);
         assert_eq!(store.graph["aaaa"], vec!["cccc".to_string()]);
         assert!(!store.graph.contains_key("bbbb"));
@@ -1423,7 +1438,10 @@ mod tests {
             "aaaa".into(),
             std::time::Instant::now() - std::time::Duration::from_secs(601),
         );
-        assert_eq!(store.pending(&reviewers, GRAPH_REFRESH), vec!["aaaa".to_string()]);
+        assert_eq!(
+            store.pending(&reviewers, GRAPH_REFRESH),
+            vec!["aaaa".to_string()]
+        );
         assert_eq!(store.file().graph.len(), 1);
     }
 
@@ -1627,10 +1645,8 @@ mod tests {
 
     #[test]
     fn registry_location_parses() {
-        let (host, name) = parse_registry_location(
-            "http://127.0.0.1:5000/v2/hello/manifests/sha256:abc",
-        )
-        .unwrap();
+        let (host, name) =
+            parse_registry_location("http://127.0.0.1:5000/v2/hello/manifests/sha256:abc").unwrap();
         assert_eq!(host, "127.0.0.1:5000");
         assert_eq!(name, "hello");
         assert!(parse_registry_location("file:///some/layout").is_none());
@@ -1663,7 +1679,10 @@ mod tests {
         assert!(body.get("results").is_none());
         let image = &body["Results"][0]["Images"][0];
         assert!(image["Digest"].as_str().unwrap().starts_with("sha256:"));
-        assert_eq!(image["Labels"]["org.flatpak.ref"], "app/com.orchard.Hello/x86_64/stable");
+        assert_eq!(
+            image["Labels"]["org.flatpak.ref"],
+            "app/com.orchard.Hello/x86_64/stable"
+        );
         // Registry resolves relative to the index URI: absolute when set
         assert_eq!(body["Registry"], "https://index.example.com");
 
@@ -1672,7 +1691,10 @@ mod tests {
 
     /// An upstream registry serving an error status, for the proxy
     /// propagation tests: the client asks indexd, indexd asks here.
-    async fn upstream_registry(status: axum::http::StatusCode, retry_after: &'static str) -> std::net::SocketAddr {
+    async fn upstream_registry(
+        status: axum::http::StatusCode,
+        retry_after: &'static str,
+    ) -> std::net::SocketAddr {
         let handler = move || {
             let mut response = axum::http::Response::builder()
                 .status(status)
@@ -1703,8 +1725,7 @@ mod tests {
     async fn v2_proxy_relays_the_upstreams_own_status() {
         let upstream = upstream_registry(axum::http::StatusCode::TOO_MANY_REQUESTS, "30").await;
         let mut catalog = sample_catalog();
-        catalog.apps[0].location =
-            format!("http://{upstream}/v2/hello/manifests/sha256:00");
+        catalog.apps[0].location = format!("http://{upstream}/v2/hello/manifests/sha256:00");
         let router = router(ServerState {
             document: Arc::new(catalog),
             relays_reset: None,
@@ -1719,9 +1740,7 @@ mod tests {
 
         let agent = ureq::AgentBuilder::new().build();
         let result = agent
-            .get(&format!(
-                "http://{addr}/v2/hello/manifests/sha256:00"
-            ))
+            .get(&format!("http://{addr}/v2/hello/manifests/sha256:00"))
             .call();
         // ureq turns the propagated 429 into an Err of its own; the
         // wire status is what the test asserts
@@ -1734,7 +1753,10 @@ mod tests {
         };
         assert_eq!(response.header("retry-after"), Some("30"));
         let body = response.into_string().unwrap();
-        assert!(body.contains("429"), "reason should name the status: {body}");
+        assert!(
+            body.contains("429"),
+            "reason should name the status: {body}"
+        );
 
         server.abort();
     }
@@ -1751,8 +1773,7 @@ mod tests {
         drop(dead);
 
         let mut catalog = sample_catalog();
-        catalog.apps[0].location =
-            format!("http://{dead_addr}/v2/hello/manifests/sha256:00");
+        catalog.apps[0].location = format!("http://{dead_addr}/v2/hello/manifests/sha256:00");
         let router = router(ServerState {
             document: Arc::new(catalog),
             relays_reset: None,
@@ -1767,9 +1788,7 @@ mod tests {
 
         let agent = ureq::AgentBuilder::new().build();
         let result = agent
-            .get(&format!(
-                "http://{addr}/v2/hello/manifests/sha256:00"
-            ))
+            .get(&format!("http://{addr}/v2/hello/manifests/sha256:00"))
             .call();
         let response = match result {
             Err(ureq::Error::Status(code, response)) => {

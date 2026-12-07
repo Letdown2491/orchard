@@ -75,12 +75,9 @@ pub fn finish_args_from_metadata(metadata: &str) -> Vec<String> {
             ("Session Bus Policy", name) => {
                 args.push(bus_arg("talk-name", "own-name", name, value))
             }
-            ("System Bus Policy", name) => args.push(bus_arg(
-                "system-talk-name",
-                "system-own-name",
-                name,
-                value,
-            )),
+            ("System Bus Policy", name) => {
+                args.push(bus_arg("system-talk-name", "system-own-name", name, value))
+            }
             _ => {}
         }
     }
@@ -194,7 +191,12 @@ fn parse_one(arg: &str) -> Grant {
         return grant(arg, "System", "Sets environment variable", Risk::Medium);
     }
     if arg.starts_with("--persist=") {
-        return grant(arg, "Files", "Persistent home-subpath for app", Risk::Medium);
+        return grant(
+            arg,
+            "Files",
+            "Persistent home-subpath for app",
+            Risk::Medium,
+        );
     }
     grant(
         arg,
@@ -270,7 +272,10 @@ mod tests {
             ]
         );
         // Home access is high risk; windowing is low.
-        let home = grants.iter().find(|g| g.arg.contains("filesystem")).unwrap();
+        let home = grants
+            .iter()
+            .find(|g| g.arg.contains("filesystem"))
+            .unwrap();
         assert_eq!(home.risk, Risk::High);
         let socket = grants.iter().find(|g| g.arg == "--socket=x11").unwrap();
         assert_eq!(socket.risk, Risk::Low);

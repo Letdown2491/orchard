@@ -34,11 +34,7 @@ pub const REQUIRED_RELAY: &str = "wss://relay.orchard.rocks";
 /// the relays themselves are mailboxes, not trust roots.
 /// Pointer-following (NIP-65) for self-hosting publishers is a future
 /// edge, not part of this floor.
-pub const RENDEZVOUS_RELAYS: &[&str] = &[
-    REQUIRED_RELAY,
-    "wss://relay.primal.net",
-    "wss://nos.lol",
-];
+pub const RENDEZVOUS_RELAYS: &[&str] = &[REQUIRED_RELAY, "wss://relay.primal.net", "wss://nos.lol"];
 
 /// The list plus the required relay: a custom list that omits it gets
 /// it prepended, so a reader (and the settings page that edits it) can
@@ -233,9 +229,7 @@ pub fn run_forever(
         let started = std::time::Instant::now();
         // rebuilt per session: the anchor moves as the feed grows
         let subs = subscriptions(
-            &feed
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            &feed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
             backfilled,
         );
         // one panicked session must not take the thread down: a
@@ -333,10 +327,8 @@ fn session(
     // since only once this has happened once. Each stream EOSEs
     // separately; the capped profile stream lands its EOSE long
     // before the catalog corpus finishes.
-    let mut pending: std::collections::HashSet<String> = subs
-        .iter()
-        .map(|sub| sub_id(sub).to_string())
-        .collect();
+    let mut pending: std::collections::HashSet<String> =
+        subs.iter().map(|sub| sub_id(sub).to_string()).collect();
     let mut saw_eose = pending.is_empty();
     loop {
         let message = match socket.read() {
@@ -392,10 +384,16 @@ fn session(
 /// and on an EOSE the sub id that finished.
 pub(crate) fn handle_frame(text: &str, feed: &Arc<Mutex<Feed>>) -> Result<(bool, Option<String>)> {
     let frame: serde_json::Value = serde_json::from_str(text)?;
-    match frame.as_array().and_then(|rows| rows.first()).and_then(|v| v.as_str()) {
+    match frame
+        .as_array()
+        .and_then(|rows| rows.first())
+        .and_then(|v| v.as_str())
+    {
         // ["EVENT", <sub-id>, <event>]
         Some("EVENT") => {
-            let raw = frame.get(2).ok_or_else(|| anyhow::anyhow!("EVENT frame without event"))?;
+            let raw = frame
+                .get(2)
+                .ok_or_else(|| anyhow::anyhow!("EVENT frame without event"))?;
             let event: Event = match serde_json::from_value(raw.clone()) {
                 Ok(event) => event,
                 // an unparseable event is relay garbage: skip it and
@@ -409,9 +407,7 @@ pub(crate) fn handle_frame(text: &str, feed: &Arc<Mutex<Feed>>) -> Result<(bool,
             // the worst case of continuing is a duplicate the feed
             // absorbs anyway, while a poisoned lock would cascade a
             // single panic into every thread that shares it
-            let mut feed = feed
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut feed = feed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match feed.absorb(event) {
                 Ok(absorbed) => Ok((absorbed, None)),
                 // a rejected event (a tampered signature, a relay
@@ -427,7 +423,13 @@ pub(crate) fn handle_frame(text: &str, feed: &Arc<Mutex<Feed>>) -> Result<(bool,
         // fully delivered; the subscription stays open, keep reading
         Some("EOSE") => Ok((
             false,
-            Some(frame.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string()),
+            Some(
+                frame
+                    .get(1)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            ),
         )),
         // NOTICE/OK/CLOSED: nothing to act on for a read-only sub
         _ => Ok((false, None)),
@@ -467,13 +469,20 @@ pub fn send(relay_url: &str, events: &[Event]) -> Result<()> {
         let reply = socket.read().map_err(|err| {
             // a read timeout is the relay going quiet mid-verification:
             // name the failure instead of hanging the publish
-            anyhow::anyhow!("{relay_url}: no OK within {}s ({err}); relay may be stalled", SEND_TIMEOUT.as_secs())
+            anyhow::anyhow!(
+                "{relay_url}: no OK within {}s ({err}); relay may be stalled",
+                SEND_TIMEOUT.as_secs()
+            )
         })?;
         let Message::Text(text) = reply else {
             continue;
         };
         let frame: serde_json::Value = serde_json::from_str(text.as_str())?;
-        match frame.as_array().and_then(|rows| rows.first()).and_then(|v| v.as_str()) {
+        match frame
+            .as_array()
+            .and_then(|rows| rows.first())
+            .and_then(|v| v.as_str())
+        {
             Some("OK") => {
                 let (id, accepted, message) = (
                     frame.get(1).and_then(|v| v.as_str()).unwrap_or("?"),
@@ -526,7 +535,7 @@ fn fetch_newest(
                 if err.kind() == std::io::ErrorKind::WouldBlock
                     || err.kind() == std::io::ErrorKind::TimedOut =>
             {
-                break
+                break;
             }
             Err(err) => return Err(err.into()),
         };
@@ -587,24 +596,27 @@ pub fn fetch_contact_lists(
     pubkeys: &[String],
     timeout: Duration,
 ) -> Result<Vec<(String, Vec<String>)>> {
-    Ok(fetch_newest(relay_url, Kind::ContactList, pubkeys, timeout)?
-        .into_iter()
-        .map(|event| (event.pubkey.to_string(), contacts_from_event(&event)))
-        .collect())
+    Ok(
+        fetch_newest(relay_url, Kind::ContactList, pubkeys, timeout)?
+            .into_iter()
+            .map(|event| (event.pubkey.to_string(), contacts_from_event(&event)))
+            .collect(),
+    )
 }
 
 /// One read-only, anonymous query for a key's kind 0 profile: the
 /// newest event's metadata JSON, or None when the relay has none.
 /// Blocking with a hard deadline; run on a worker thread.
-pub fn fetch_profile_raw(relay_url: &str, pubkey: &str, timeout: Duration) -> Result<Option<String>> {
-    Ok(fetch_newest(
-        relay_url,
-        Kind::Metadata,
-        &[pubkey.to_string()],
-        timeout,
-    )?
-    .pop()
-    .map(|event| event.content))
+pub fn fetch_profile_raw(
+    relay_url: &str,
+    pubkey: &str,
+    timeout: Duration,
+) -> Result<Option<String>> {
+    Ok(
+        fetch_newest(relay_url, Kind::Metadata, &[pubkey.to_string()], timeout)?
+            .pop()
+            .map(|event| event.content),
+    )
 }
 
 /// One read-only, anonymous query for many keys' kind 0 profile
@@ -638,7 +650,11 @@ fn contacts_from_event(event: &Event) -> Vec<String> {
     event
         .tags
         .iter()
-        .filter(|tag| tag.as_slice().first().is_some_and(|name| name.as_str() == "p"))
+        .filter(|tag| {
+            tag.as_slice()
+                .first()
+                .is_some_and(|name| name.as_str() == "p")
+        })
         .filter_map(|tag| tag.as_slice().get(1).map(|v| v.to_string()))
         .collect()
 }
@@ -657,7 +673,10 @@ mod tests {
         );
         assert_eq!(
             relay_urls(None),
-            RENDEZVOUS_RELAYS.iter().map(|url| url.to_string()).collect::<Vec<_>>()
+            RENDEZVOUS_RELAYS
+                .iter()
+                .map(|url| url.to_string())
+                .collect::<Vec<_>>()
         );
         assert_eq!(relay_urls(Some("  ")).len(), RENDEZVOUS_RELAYS.len());
     }
@@ -684,7 +703,10 @@ mod tests {
     /// A signed stand-in event with full tag control.
     fn signed(keys: &Keys, kind: u32, content: &str, tags: Vec<(&str, &str)>) -> Event {
         EventBuilder::new(Kind::Custom(kind as u16), content)
-            .tags(tags.into_iter().map(|(name, value)| Tag::custom(name, [value])))
+            .tags(
+                tags.into_iter()
+                    .map(|(name, value)| Tag::custom(name, [value])),
+            )
             .finalize(keys)
             .unwrap()
     }
@@ -712,11 +734,16 @@ mod tests {
         let profiles: serde_json::Value = serde_json::from_str(&subs[2]).unwrap();
         let kinds = structural[2]["kinds"].as_array().unwrap();
         assert!(!kinds.iter().any(|k| k.as_u64() == Some(0)));
-        assert!(!kinds
-            .iter()
-            .any(|k| k.as_u64() == Some(crate::KIND_REVIEW as u64)));
+        assert!(
+            !kinds
+                .iter()
+                .any(|k| k.as_u64() == Some(crate::KIND_REVIEW as u64))
+        );
         assert_eq!(reviews[1].as_str(), Some("orchard-reviews"));
-        assert_eq!(reviews[2]["kinds"][0].as_u64(), Some(crate::KIND_REVIEW as u64));
+        assert_eq!(
+            reviews[2]["kinds"][0].as_u64(),
+            Some(crate::KIND_REVIEW as u64)
+        );
         assert_eq!(profiles[1].as_str(), Some("orchard-profiles"));
         assert_eq!(profiles[2]["limit"].as_u64(), Some(PROFILE_LIMIT as u64));
         assert_eq!(profiles[2]["kinds"][0].as_u64(), Some(0));
@@ -811,8 +838,17 @@ mod tests {
     fn contacts_from_event_reads_p_tags() {
         let keys = Keys::generate();
         let event = EventBuilder::new(Kind::ContactList, "")
-            .tag(Tag::custom("p", ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "follows-something"]))
-            .tag(Tag::custom("p", ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]))
+            .tag(Tag::custom(
+                "p",
+                [
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "follows-something",
+                ],
+            ))
+            .tag(Tag::custom(
+                "p",
+                ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+            ))
             .tag(Tag::custom("t", ["hashtag"]))
             .finalize(&keys)
             .unwrap();
@@ -833,13 +869,22 @@ mod tests {
 
         let old = EventBuilder::new(Kind::ContactList, "")
             .custom_created_at(Timestamp::from_secs(100))
-            .tag(Tag::custom("p", ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]))
+            .tag(Tag::custom(
+                "p",
+                ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+            ))
             .finalize(&keys)
             .unwrap();
         let new = EventBuilder::new(Kind::ContactList, "")
             .custom_created_at(Timestamp::from_secs(200))
-            .tag(Tag::custom("p", ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]))
-            .tag(Tag::custom("p", ["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]))
+            .tag(Tag::custom(
+                "p",
+                ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+            ))
+            .tag(Tag::custom(
+                "p",
+                ["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],
+            ))
             .finalize(&keys)
             .unwrap();
         // someone else's contact list rides along against the filter
