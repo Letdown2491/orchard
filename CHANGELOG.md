@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.5 (unreleased)
+## v0.5.5 (2026-12-07)
 
 A hardening release: updates that can't strand an app, a publisher that ships what's on disk, and the security fixes from the 0.5.5 audit.
 
