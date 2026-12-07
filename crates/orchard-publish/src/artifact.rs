@@ -49,12 +49,17 @@ pub fn build(
     branch: &str,
     body: Option<&str>,
 ) -> Result<Built> {
-    let metadata_bytes = std::fs::read(tree.join("metadata"))
+    let tree_ini = std::fs::read(tree.join("metadata"))
         .with_context(|| format!("reading {}", tree.join("metadata").display()))?;
-    let metadata_ini =
-        String::from_utf8(metadata_bytes.clone()).with_context(|| "metadata ini is not utf-8")?;
+    let tree_ini = String::from_utf8(tree_ini).with_context(|| "metadata ini is not utf-8")?;
+    // one committed tree builds every arch: the runtime and sdk refs
+    // name the arch being built, or an aarch64 image asks for an
+    // x86_64 runtime and can't start
+    let metadata_ini = retarget_metadata(&tree_ini, ref_arch);
+    let metadata_bytes = metadata_ini.as_bytes().to_vec();
+    let replaced = (metadata_ini != tree_ini).then_some(metadata_bytes.as_slice());
 
-    let tar_bytes = build_layer_tar(tree, app_id, version)?;
+    let tar_bytes = build_layer_tar(tree, app_id, version, replaced)?;
     let gz_bytes = gzip(&tar_bytes)?;
     let layer_digest = sha256_digest(&gz_bytes);
     let diff_id = sha256_digest(&tar_bytes);
@@ -146,11 +151,51 @@ pub fn build(
     })
 }
 
+/// The ini with every `runtime=` and `sdk=` ref naming `arch`. Lines
+/// are kept byte for byte otherwise, so a tree that already names the
+/// built arch comes back unchanged.
+pub fn retarget_metadata(ini: &str, arch: &str) -> String {
+    ini.split_inclusive('\n')
+        .map(|line| {
+            let body = line.trim_end_matches(['\n', '\r']);
+            let ending = &line[body.len()..];
+            let Some((key, value)) = body.split_once('=') else {
+                return line.to_string();
+            };
+            let parts: Vec<&str> = value.split('/').collect();
+            if !matches!(key.trim(), "runtime" | "sdk") || parts.len() != 3 {
+                return line.to_string();
+            }
+            format!("{key}={}/{arch}/{}{ending}", parts[0], parts[2])
+        })
+        .collect()
+}
+
 /// Tar the app tree deterministically: sorted entries, mtime 0, uid/gid
-/// 0, no user/group names, exec bit preserved.
-fn build_layer_tar(tree: &Path, app_id: &str, version: &str) -> Result<Vec<u8>> {
+/// 0, no user/group names, exec bit preserved. `metadata`, when given,
+/// replaces the tree's own top-level metadata file (the arch-retargeted
+/// ini, which must match the label byte for byte).
+fn build_layer_tar(
+    tree: &Path,
+    app_id: &str,
+    version: &str,
+    metadata: Option<&[u8]>,
+) -> Result<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
     for entry in sorted_children(tree)? {
+        if let Some(bytes) = metadata
+            && entry.file_name().is_some_and(|name| name == "metadata")
+        {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_mode(0o644);
+            header.set_mtime(0);
+            header.set_uid(0);
+            header.set_gid(0);
+            header.set_size(bytes.len() as u64);
+            builder.append_data(&mut header, "metadata", bytes)?;
+            continue;
+        }
         add_path(
             &mut builder,
             &entry,
@@ -312,13 +357,17 @@ use flate2::GzBuilder;
 mod tests {
     use super::*;
 
-    fn demo_tree() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("orchard-artifact-{}", std::process::id()));
+    /// A fresh tree per test: tests run in parallel, and each removes
+    /// its directory when done.
+    fn demo_tree(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("orchard-artifact-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let tree = dir.join("tree");
         std::fs::create_dir_all(tree.join("files/bin")).unwrap();
         std::fs::write(
             tree.join("metadata"),
-            "[Application]\nname=com.x\nruntime=org.r/x/a\ncommand=x\n",
+            "[Application]\nname=com.x\nruntime=org.r/x86_64/a\ncommand=x\n",
         )
         .unwrap();
         std::fs::write(tree.join("files/bin/x"), "#!/bin/sh\necho hi\n").unwrap();
@@ -327,7 +376,7 @@ mod tests {
 
     #[test]
     fn build_is_deterministic_and_self_consistent() {
-        let dir = demo_tree();
+        let dir = demo_tree("deterministic");
         let tree = dir.join("tree");
         let a = build(
             &tree,
@@ -372,6 +421,63 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn retarget_rewrites_runtime_and_sdk_only() {
+        let ini = "[Application]\nname=com.x\nruntime=org.freedesktop.Platform/x86_64/25.08\nsdk=org.freedesktop.Sdk/x86_64/25.08\r\ncommand=x\n\n[Context]\nshared=network;\n";
+        let out = retarget_metadata(ini, "aarch64");
+        assert_eq!(
+            out,
+            "[Application]\nname=com.x\nruntime=org.freedesktop.Platform/aarch64/25.08\nsdk=org.freedesktop.Sdk/aarch64/25.08\r\ncommand=x\n\n[Context]\nshared=network;\n"
+        );
+        // the built arch already named: byte for byte the same
+        assert_eq!(retarget_metadata(ini, "x86_64"), ini);
+    }
+
+    /// An aarch64 build of a tree written for x86_64: the label and
+    /// the layer's metadata file both name the aarch64 runtime, and
+    /// they still match byte for byte, as flatpak requires.
+    #[test]
+    fn an_aarch64_build_names_the_aarch64_runtime() {
+        let dir = demo_tree("aarch64");
+        let tree = dir.join("tree");
+        let built = build(
+            &tree,
+            &dir.join("layout-arm"),
+            "com.x",
+            "1.0.0",
+            "aarch64",
+            "stable",
+            None,
+        )
+        .unwrap();
+        let report = orchard_core::oci::verify(
+            &orchard_core::oci::Location::parse(&format!(
+                "oci:{}",
+                dir.join("layout-arm").display()
+            ))
+            .unwrap(),
+            Some(&built.manifest_digest),
+        )
+        .unwrap();
+        let label = report.metadata.unwrap();
+        assert!(label.contains("runtime=org.r/aarch64/a\n"), "{label}");
+        let layer = std::fs::read(
+            dir.join("layout-arm/blobs/sha256")
+                .join(built.layer_digest.trim_start_matches("sha256:")),
+        )
+        .unwrap();
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(layer.as_slice()));
+        let mut in_layer = String::new();
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            if entry.path().unwrap().to_str() == Some("metadata") {
+                std::io::Read::read_to_string(&mut entry, &mut in_layer).unwrap();
+            }
+        }
+        assert_eq!(in_layer, label);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Links ship with the target they were written with, and the
     /// installed size counts the tree's own files only: no link is
     /// followed, whether it dangles, loops or leaves the tree.
@@ -402,7 +508,7 @@ mod tests {
             std::os::unix::fs::symlink(target, lib.join(name)).unwrap();
         }
 
-        let bytes = build_layer_tar(&tree, "com.x", "1.0.0").unwrap();
+        let bytes = build_layer_tar(&tree, "com.x", "1.0.0", None).unwrap();
         let mut archive = tar::Archive::new(bytes.as_slice());
         let mut found = std::collections::BTreeMap::new();
         for entry in archive.entries().unwrap() {

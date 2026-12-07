@@ -55,6 +55,8 @@ a runtime no enabled remote serves fails the install up front with that
 fact, before image layers download. The tree's `metadata` is what the
 client reads; no separate runtime declaration is needed in the publish manifest.
 
+Write the runtime for any one architecture: `orchard-publish` rewrites the arch in the `runtime=` and `sdk=` refs to the one it is building (`--arch`), in both the label and the image's own `metadata` file, so one committed tree builds every platform. A tree that already names the built arch is packed byte for byte as written.
+
 One build constraint before the first push: `files/` runs against the
 runtime's glibc, and glibc only goes backwards. Freedesktop 25.08
 carries 2.42 (the Fedora 43 set), so a binary built on a newer toolchain
