@@ -2,16 +2,23 @@
 
 ## v0.5.5 (unreleased)
 
-A hardening release: updates that can't strand an app, a publisher that ships what's on disk, and the security fixes from the 0.5.5 audit. Publishers should move their caller pin to `v0.5.5`.
+A hardening release: updates that can't strand an app, a publisher that ships what's on disk, and the security fixes from the 0.5.5 audit.
 
-- **Publishers: bump your caller pin, and `orchard-ref` is now required.** The reusable workflow no longer defaults to building `orchard-publish` from `main`; pin a tag (`orchard-ref: v0.5.5`). Apps published with an earlier publisher from a tree containing symlinks should republish (issue #18, below).
+**Publishers: what to do.** PUBLISHING.md's "Upgrading to 0.5.5" has the details.
+
+- **Using the reusable workflow:** when you bump `uses: ...orchard-publish.yml@v0.5.5`, also set `orchard-ref: v0.5.5`. The input is now required (it used to default to `main`), and without it GitHub refuses the run with "Input required and not supplied: orchard-ref".
+- **Your app tree contains symlinks:** republish with a new version. Earlier publishers shipped every symlink dangling, so those installs are broken until users update. Check with `find <tree> -type l`.
+- **Your `key-file` path is relative to where you run the publisher, not to the manifest:** it still works in 0.5.x with a warning, and stops in 0.6.0. Make the path relative to the manifest's folder, or use `ORCHARD_NSEC`.
+- **Your scripts pass `--prove` with `--skip-relays`:** drop one. The combination was silently ignored and is now an error.
+- **You claim a `nip05` address:** hosted indexers now show it only after checking `https://<domain>/.well-known/nostr.json?name=<name>` lists your key. The file must be served on that exact domain with no redirect, as NIP-05 requires.
+
 - **Fixed: symlinks in an app tree shipped broken (issue #18).** The publisher wrote each symlink pointing at its own path on the build machine instead of its target, so every link dangled once installed, and the size walk followed links, so a directory link could leave the tree or loop. Links now ship with their real targets and sizing never follows them. Trees without symlinks build to the same bytes as before.
 - **Fixed: aarch64 images named an x86_64 runtime (issue #20).** The publisher copied the tree's `runtime=` and `sdk=` lines as written, so an aarch64 build asked flatpak for the x86_64 runtime. The refs now name the arch being built.
 - **Fixed: an update could leave an app uninstalled (issue #19).** An update that needed a new runtime removed the app before deploying the runtime, and checked the runtime before it existed, so every system-scope runtime update failed with the app already gone. The runtime now deploys first, and if an update does leave the app removed, the message says so and how to put it back.
 - **Fixed: Orchard's logs landed under the launching shell's name (issue #17).** Started from a desktop session, Orchard inherited the shell's journal stream; it now logs as `orchard`.
 - **Security: tighter checks on untrusted input.** App ids outside flatpak's grammar are refused before they reach cache paths; a bundle's ref and metadata are read from its header the way flatpak reads them; the hosted proxy fetches public addresses only, caps concurrent requests and bounds its token reads; clearing the event cache is local-only; and a hosted indexer shows a NIP-05 address only after verifying it. Details are in the repository's security advisories.
 - **Hosted indexers keep their event cache (issue #24).** The shipped systemd unit protected the home directory the cache lived in, so every write failed and retried each second. The cache now lives in the unit's state directory, and a failed write backs off up to five minutes.
-- **Publisher papercuts (issue #26).** `key-file` resolves beside the manifest and a missing one names its path; `--prove` with `--skip-relays` is refused instead of ignored.
+- **Publisher papercuts (issue #26).** `key-file` resolves beside the manifest (with a 0.5.x fallback, above) and a missing one names its path; `--prove` with `--skip-relays` is refused instead of ignored.
 - **Licence notices ship with every package (issue #23).** Each package carries `THIRD-PARTY-LICENSES.txt`, the notices of every crate the binary links.
 - **CI gates every release (issue #21).** Format, clippy and the full test suite run on every push, and both release workflows wait for them; every action is pinned by commit.
 - **Docs caught up (issues #22, #25).** Caller pins, the tree hand-off rule, the Arch package's arches and DESIGN.md's milestone status now match what ships.

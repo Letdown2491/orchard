@@ -265,8 +265,7 @@ fn key_file_resolves_beside_the_manifest() {
     let project = Project::new("keydir", "", "key-file = \"publisher.key\"");
     std::fs::write(project.dir.join("publisher.key"), format!("{KEY_C}\n")).unwrap();
     let elsewhere = std::env::temp_dir();
-    let mut command = project.command(&OFFLINE);
-    command.current_dir(&elsewhere);
+    let command = project.command(&OFFLINE);
     // the manifest argument becomes absolute so the run starts elsewhere
     let mut absolute = Command::new(command.get_program());
     absolute
@@ -279,6 +278,39 @@ fn key_file_resolves_beside_the_manifest() {
         .env("HOME", std::env::var_os("HOME").unwrap_or_default());
     let output = run(&mut absolute);
     assert_eq!(events(&output)[0].pubkey.to_string(), pubkey(KEY_C));
+}
+
+/// The 0.5.x grace period: a key-file that exists only relative to the
+/// working directory (the pre-0.5.5 rule) still works, with a warning.
+#[test]
+fn a_working_directory_key_file_still_works_with_a_warning() {
+    let project = Project::new("keycwd", "", "key-file = \"keys/publisher.key\"");
+    // the manifest moves into a subdirectory; the key stays at the root
+    std::fs::create_dir_all(project.dir.join("packaging")).unwrap();
+    let manifest = std::fs::read_to_string(project.dir.join("app.publish.toml"))
+        .unwrap()
+        .replace("tree = \"tree\"", "tree = \"../tree\"")
+        .replace(
+            "description-file = \"description.md\"",
+            "description-file = \"../description.md\"",
+        );
+    std::fs::write(project.dir.join("packaging/app.publish.toml"), manifest).unwrap();
+    std::fs::create_dir_all(project.dir.join("keys")).unwrap();
+    std::fs::write(project.dir.join("keys/publisher.key"), format!("{KEY_C}\n")).unwrap();
+    let command = project.command(&OFFLINE);
+    let mut moved = Command::new(command.get_program());
+    moved
+        .current_dir(&project.dir)
+        .arg("packaging/app.publish.toml")
+        .args(command.get_args().skip(1))
+        .env_clear()
+        .envs(command.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default());
+    let output = run(&mut moved);
+    assert_eq!(events(&output)[0].pubkey.to_string(), pubkey(KEY_C));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("from 0.6.0"), "{stderr}");
 }
 
 /// A missing key-file is an error that names the path.
