@@ -8,9 +8,9 @@ A hardening release: updates that can't strand an app, a publisher that ships wh
 
 - **Using the reusable workflow:** when you bump `uses: ...orchard-publish.yml@v0.5.5`, also set `orchard-ref: v0.5.5`. The input is now required (it used to default to `main`), and without it GitHub refuses the run with "Input required and not supplied: orchard-ref".
 - **Your app tree contains symlinks:** republish with a new version. Earlier publishers shipped every symlink dangling, so those installs are broken until users update. Check with `find <tree> -type l`.
+- **You patched the symlink bug in your own copy of the publisher:** drop the patch when you move to 0.5.5. The fix is upstream now, and the old patch no longer applies.
 - **Your `key-file` path is relative to where you run the publisher, not to the manifest:** it still works in 0.5.x with a warning, and stops in 0.6.0. Make the path relative to the manifest's folder, or use `ORCHARD_NSEC`.
 - **Your scripts pass `--prove` with `--skip-relays`:** drop one. The combination was silently ignored and is now an error.
-- **You claim a `nip05` address:** hosted indexers now show it only after checking `https://<domain>/.well-known/nostr.json?name=<name>` lists your key. The file must be served on that exact domain with no redirect, as NIP-05 requires.
 
 - **Fixed: symlinks in an app tree shipped broken (issue #18).** The publisher wrote each symlink pointing at its own path on the build machine instead of its target, so every link dangled once installed, and the size walk followed links, so a directory link could leave the tree or loop. Links now ship with their real targets and sizing never follows them. Trees without symlinks build to the same bytes as before.
 - **Fixed: aarch64 images named an x86_64 runtime (issue #20).** The publisher copied the tree's `runtime=` and `sdk=` lines as written, so an aarch64 build asked flatpak for the x86_64 runtime. The refs now name the arch being built.

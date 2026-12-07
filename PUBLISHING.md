@@ -716,11 +716,10 @@ repository for reuse, point the listing at the PNG.
 
 ## Upgrading to 0.5.5
 
-Five changes can need action from a publisher. Each says who it affects and what to do.
+Four changes can need action from a publisher. Each says who it affects and what to do.
 
 - **The reusable workflow requires `orchard-ref`.** It used to default to `main`, which built whatever the default branch held, with your signing key in the environment. If you call the workflow, set `orchard-ref` to the same tag as your `uses:` pin (`v0.5.5`). Without it, GitHub refuses the run before any job starts, with "Input required and not supplied: orchard-ref". A caller still pinned to an older tag is unaffected until it bumps the pin. If you run `orchard-publish` directly (as `self-publish.yml` does), nothing changes.
-- **Symlinks ship correctly now, so trees with symlinks need a republish.** Earlier publishers wrote each symlink pointing at its own path on the build machine, so every link dangled once installed. Run `find <tree> -type l`; if it prints anything, publish a new version with 0.5.5 so installed copies update to a working one. Trees without symlinks build to the same bytes as before.
-- **aarch64 builds name the aarch64 runtime.** The publisher used to copy the tree's `runtime=` and `sdk=` lines as written, so an aarch64 build of a tree whose metadata named x86_64 asked for the x86_64 runtime. It now rewrites the arch. If you published aarch64 from such a tree, republish.
+- **Symlinks ship correctly now, so trees with symlinks need a republish.** Earlier publishers wrote each symlink pointing at its own path on the build machine, so every link dangled once installed. Run `find <tree> -type l`; if it prints anything, publish a new version with 0.5.5 so installed copies update to a working one. Trees without symlinks build to the same bytes as before. If you carried your own patch for this bug in a pinned copy of the publisher, drop it when you move to 0.5.5: the fix is upstream, and the old patch no longer applies.
 - **`key-file` resolves against the manifest's folder,** like `tree` and `description-file`. If your path only works relative to where you run the publisher, 0.5.x still finds it and prints a warning; 0.6.0 will not. Move the path to be relative to the manifest, or set `ORCHARD_NSEC`.
 - **`--prove` with `--skip-relays` is an error.** The proof records the events a run publishes, so a run that publishes nothing has nothing to prove; the flag used to be ignored silently. Drop whichever one you didn't mean.
 
