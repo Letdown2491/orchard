@@ -131,9 +131,11 @@ impl Job {
 /// and ref to re-verify before it starts: the runtime pre-flight's
 /// chain must not build an install on a deploy that reported
 /// success but did not stick (observed once on flatpak 1.18.4).
-/// A follow-up of its own makes the chain two deep: an update runs
-/// uninstall, then (when the runtime pre-flight demanded it) the
-/// runtime deploy, then the app install.
+/// A follow-up of its own makes the chain two deep: an update that
+/// needs a runtime runs the runtime deploy, then the uninstall, then
+/// the app install, so a failed runtime step never costs the user the
+/// app. The verify pair sits on the step after the runtime deploy and
+/// is checked before that step runs.
 struct ChainedInstall {
     cmd: std::process::Command,
     verify: Option<(orchard_flatpak::Scope, String)>,
@@ -940,8 +942,11 @@ impl StoreRoot {
                 .spawn(async move { list_installed() })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.installed = installed;
-                cx.notify();
+                // flatpak didn't answer: keep what we knew
+                if let Some(installed) = installed {
+                    this.installed = installed;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -2650,7 +2655,10 @@ impl StoreRoot {
                 /// --no-deps and the deploy gets re-verified before
                 /// the chain proceeds (flatpak's system-helper has
                 /// been seen to report success and not deploy).
-                First(std::process::Command, Option<(orchard_flatpak::Scope, String)>),
+                First(
+                    Box<std::process::Command>,
+                    Option<(orchard_flatpak::Scope, String)>,
+                ),
                 /// No enabled remote serves the runtime: refuse.
                 Missing(String),
             }
@@ -2713,12 +2721,12 @@ impl StoreRoot {
                                     let landed_system =
                                         scope == orchard_flatpak::Scope::System;
                                     RuntimePlan::First(
-                                        orchard_flatpak::install_ref(
+                                        Box::new(orchard_flatpak::install_ref(
                                             &runtime_ref,
                                             &remote,
                                             scope,
                                             false,
-                                        ),
+                                        )),
                                         landed_system
                                             .then(|| {
                                                 (orchard_flatpak::Scope::System, runtime_ref.clone())
@@ -2969,38 +2977,42 @@ impl StoreRoot {
                                     "Runtime install"
                                 };
                                 let no_deps = verify.is_some();
-                                if updating && !is_bundle && !remote_install {
-                                    let runtime_step = ChainedInstall {
-                                        cmd: runtime_cmd,
-                                        verify,
-                                        then: Some(Box::new(install_step(no_deps))),
-                                        label: runtime_label,
-                                    };
-                                    this.run_job_chained(
-                                        orchard_flatpak::uninstall(
+                                // the runtime deploys first, always: an
+                                // update must not take the app down
+                                // before the step most likely to fail
+                                // (a polkit prompt, the network) has
+                                // succeeded. The verify pair rides on
+                                // the step after the runtime, so the
+                                // chain checks the deploy stuck before
+                                // it builds on it.
+                                let next = if updating && !is_bundle && !remote_install {
+                                    ChainedInstall {
+                                        cmd: orchard_flatpak::uninstall(
                                             orchard_flatpak::Scope::User,
                                             &app.app_id,
                                             app.branch.as_deref(),
                                         ),
-                                        &app.app_id,
-                                        install_label,
-                                        &place,
-                                        Some(runtime_step),
-                                        cx,
-                                    );
+                                        verify,
+                                        then: Some(Box::new(install_step(no_deps))),
+                                        label: install_label,
+                                    }
                                 } else {
-                                    // a first install, or a bundle
-                                    // update (in place, no uninstall
-                                    // step): the runtime deploy leads
-                                    this.run_job_chained(
-                                        runtime_cmd,
-                                        &app.app_id,
-                                        runtime_label,
-                                        &place,
-                                        Some(install_step(no_deps)),
-                                        cx,
-                                    );
-                                }
+                                    // a first install, or a bundle or
+                                    // remote update (in place, no
+                                    // uninstall step)
+                                    ChainedInstall {
+                                        verify,
+                                        ..install_step(no_deps)
+                                    }
+                                };
+                                this.run_job_chained(
+                                    *runtime_cmd,
+                                    &app.app_id,
+                                    runtime_label,
+                                    &place,
+                                    Some(next),
+                                    cx,
+                                );
                             }
                             _ if updating && remote_install => {
                                 // the seam retired for remote-installed
@@ -3305,7 +3317,7 @@ impl StoreRoot {
             // the outcome, not the exit code, is the truth: a fresh
             // installation list is fetched before a failed job is
             // believed
-            let installed = cx
+            let fresh = cx
                 .background_executor()
                 .spawn(async move { list_installed() })
                 .await;
@@ -3351,12 +3363,23 @@ impl StoreRoot {
                     }
                 }
             let _ = this.update(cx, |this, cx| {
+                // flatpak didn't answer: judge by what we knew
+                let known = fresh.is_some();
+                let installed = fresh.unwrap_or_else(|| this.installed.clone());
+                // an update step that ends here (cancelled or failed)
+                // may follow its own uninstall: the fresh list, not
+                // the label, says whether the user still has the app
+                let removed = known && label == "Update" && !installed.contains_key(&app_id);
+                const REMOVED: &str =
+                    "The installed version was removed; press Install to put it back.";
                 let cancelled = this
                     .jobs
                     .get(&app_id)
                     .is_some_and(|job| job.cancel_requested);
                 this.jobs.remove(&app_id);
-                if cancelled {
+                if cancelled && removed {
+                    this.fail(format!("Update cancelled partway. {REMOVED}"));
+                } else if cancelled {
                     // the receipt, not a failure: the interrupt was
                     // asked for
                     this.note(format!("{label} cancelled."));
@@ -3434,13 +3457,16 @@ impl StoreRoot {
                                 ));
                                 this.error = None;
                                 this.error_at = None;
-                            } else {
+                            } else if removed {
                                 this.fail(format!(
-                                    "{label} failed: {}",
+                                    "{label} failed: {} {REMOVED}",
                                     stderr_text.trim()
                                 ));
+                            } else {
+                                this.fail(format!("{label} failed: {}", stderr_text.trim()));
                             }
                         }
+                        Err(err) if removed => this.fail(format!("{label}: {err} {REMOVED}")),
                         Err(err) => this.fail(format!("{label}: {err}")),
                     }
                 }
@@ -10167,10 +10193,18 @@ fn connect_relay() -> String {
 }
 
 /// Parse `flatpak list --app --columns=application,version,branch,origin,installation`.
-fn list_installed() -> HashMap<String, Vec<InstalledInfo>> {
-    let Ok(output) = orchard_flatpak::list_installed().output() else {
-        return HashMap::new();
-    };
+/// None when flatpak could not answer (spawn error or a failed exit):
+/// an empty map would read as "nothing is installed", and every row
+/// would lose its state while a failed remove read as done.
+fn list_installed() -> Option<HashMap<String, Vec<InstalledInfo>>> {
+    let output = orchard_flatpak::list_installed().output().ok()?;
+    if !output.status.success() {
+        eprintln!(
+            "flatpak list failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        return None;
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut map: HashMap<String, Vec<InstalledInfo>> = HashMap::new();
     for line in text.lines() {
@@ -10207,7 +10241,7 @@ fn list_installed() -> HashMap<String, Vec<InstalledInfo>> {
             info.metadata = orchard_flatpak::installed_metadata(app_id);
         }
     }
-    map
+    Some(map)
 }
 
 /// The "Installed Size" line of `flatpak info`, e.g. `1.0 GB`. None when
