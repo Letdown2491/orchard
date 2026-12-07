@@ -8,6 +8,7 @@
 
 mod assets;
 mod cache;
+mod journal;
 mod qr;
 mod store;
 mod ui;
@@ -112,6 +113,9 @@ pub fn catalog_file_paths() -> Vec<std::path::PathBuf> {
 }
 
 fn main() {
+    // first, before any thread: the client's lines and its children's
+    // carry its own journal identifier, not the launching shell's
+    journal::reattach();
     // The catalog file seeds indexd's base document (dev checkout:
     // the demo app rides along under the relay feed). The server
     // itself starts unconditionally: its relay threads are what turn
