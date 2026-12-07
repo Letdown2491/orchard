@@ -23,6 +23,7 @@
 
 use std::sync::{Arc, Mutex};
 
+pub mod nip05;
 pub mod web;
 
 use axum::extract::{Path as AxumPath, Query as AxumQuery, State};
@@ -133,6 +134,35 @@ pub struct NostrCatalog {
     /// The crawled reviewer contact-list graph, refreshed by the
     /// crawler thread.
     pub graph: Arc<Mutex<GraphStore>>,
+    /// NIP-05 verdicts: an address is served only once it verified.
+    pub nip05: Arc<nip05::Verifier>,
+}
+
+impl NostrCatalog {
+    /// Every key-and-address claim the documents carry, unverified:
+    /// the NIP-05 worker's input.
+    pub fn nip05_claims(&self) -> Vec<nip05::Claim> {
+        let feed = self
+            .feed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let apps = feed.catalog().apps;
+        let reviews = feed.reviews().reviews;
+        drop(feed);
+        apps.into_iter()
+            .chain(self.base.apps.iter().cloned())
+            .filter_map(|app| Some((app.publisher.pubkey, app.publisher.nip05?)))
+            .chain(
+                reviews
+                    .into_iter()
+                    .filter_map(|review| Some((review.pubkey, review.nip05?))),
+            )
+            .collect()
+    }
+
+    fn verified_nip05(&self, pubkey: &str, nip05: Option<String>) -> Option<String> {
+        nip05.filter(|address| self.nip05.verified(pubkey, address))
+    }
 }
 
 impl CatalogDocument for NostrCatalog {
@@ -153,14 +183,25 @@ impl CatalogDocument for NostrCatalog {
                 .cmp(&b.app_id)
                 .then_with(|| a.publisher.pubkey.cmp(&b.publisher.pubkey))
         });
+        // a profile's nip05 is a claim until its domain confirms it
+        for app in &mut apps {
+            let claimed = app.publisher.nip05.take();
+            app.publisher.nip05 = self.verified_nip05(&app.publisher.pubkey, claimed);
+        }
         CatalogFile { version: 1, apps }
     }
 
     fn reviews(&self) -> orchard_core::ReviewsFile {
-        self.feed
+        let mut reviews = self
+            .feed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .reviews()
+            .reviews();
+        for review in &mut reviews.reviews {
+            let claimed = review.nip05.take();
+            review.nip05 = self.verified_nip05(&review.pubkey, claimed);
+        }
+        reviews
     }
 
     fn profiles(&self) -> orchard_core::ProfilesFile {
@@ -1329,18 +1370,32 @@ pub async fn serve(
     let graph = Arc::new(Mutex::new(GraphStore::default()));
     spawn_graph_crawler(settings.clone(), Arc::clone(&feed), Arc::clone(&graph));
     spawn_profile_crawler(settings, Arc::clone(&feed));
+    let public_url = public_url.unwrap_or_else(|| format!("http://{addr}"));
+    let catalog = Arc::new(NostrCatalog {
+        base: base.document(),
+        feed,
+        graph,
+        nip05: Arc::new(nip05::Verifier::default()),
+    });
+    // NIP-05 checks run where addresses are shown, the hosted pages.
+    // A local indexd (the GUI's) serves none and contacts no domain a
+    // profile names from the user's machine.
+    if !orchard_core::oci::is_loopback_url(&public_url) {
+        let worker = Arc::clone(&catalog);
+        let verifier = Arc::clone(&catalog.nip05);
+        std::thread::Builder::new()
+            .name("nip05".into())
+            .spawn(move || nip05::run(verifier, || worker.nip05_claims()))
+            .ok();
+    }
     let state = ServerState {
-        document: Arc::new(NostrCatalog {
-            base: base.document(),
-            feed,
-            graph,
-        }),
+        document: catalog,
         relays_reset: Some(relays_reset),
         relays_health: Some(relays_health),
         // the Registry name /index/static advertises: the operator's
         // public base when set (a reverse proxy in front), else this
         // process's own bind address
-        public_url: Some(public_url.unwrap_or_else(|| format!("http://{addr}"))),
+        public_url: Some(public_url),
     };
     // A restart races the previous instance's dying listener for the
     // port, and losing that race used to cost the whole session: the
@@ -1726,6 +1781,37 @@ mod tests {
         assert_eq!(name, "hello");
         assert!(parse_registry_location("file:///some/layout").is_none());
         assert!(parse_registry_location("https://ghcr.io/v2/a/b/manifests/sha256:x").is_some());
+    }
+
+    /// A profile's nip05 reaches the served documents only once the
+    /// verifier has confirmed it for that key.
+    #[test]
+    fn unverified_nip05_is_not_served() {
+        let mut base = sample_catalog();
+        base.apps[0].publisher.nip05 = Some("dev@example.com".into());
+        let pubkey = base.apps[0].publisher.pubkey.clone();
+        let catalog = NostrCatalog {
+            base,
+            feed: Arc::new(Mutex::new(orchard_nostr::Feed::default())),
+            graph: Arc::new(Mutex::new(GraphStore::default())),
+            nip05: Arc::new(nip05::Verifier::default()),
+        };
+        assert_eq!(
+            catalog.nip05_claims(),
+            vec![(pubkey.clone(), "dev@example.com".to_string())]
+        );
+        assert_eq!(catalog.document().apps[0].publisher.nip05, None);
+        catalog
+            .nip05
+            .record((pubkey.clone(), "dev@example.com".into()), true);
+        assert_eq!(
+            catalog.document().apps[0].publisher.nip05.as_deref(),
+            Some("dev@example.com")
+        );
+        catalog
+            .nip05
+            .record((pubkey, "dev@example.com".into()), false);
+        assert_eq!(catalog.document().apps[0].publisher.nip05, None);
     }
 
     /// The cache clear: refused on a hosted indexd outright, refused

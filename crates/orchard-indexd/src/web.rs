@@ -140,9 +140,10 @@ pub fn time_ago(unix: i64, now: i64) -> String {
 }
 
 /// The publisher cell shared by the list and detail pages: the NIP-05
-/// address when the catalog carries one (only after validation), else
-/// the truncated key. Plus the migration marker when a row succeeded
-/// another publisher: the trust-relevant fact a browser can show.
+/// address when the catalog carries one (indexd serves only addresses
+/// its NIP-05 check confirmed), else the truncated key. Plus the
+/// migration marker when a row succeeded another publisher: the
+/// trust-relevant fact a browser can show.
 fn publisher_html(publisher: &Publisher, successor_to: Option<&str>) -> String {
     let identity = match &publisher.nip05 {
         Some(nip05) => format!(
