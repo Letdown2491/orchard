@@ -56,10 +56,9 @@ on:
         required: false
         default: Letdown2491/orchard
       orchard-ref:
-        description: The Orchard ref to build from; pin it in the caller
+        description: The Orchard tag or commit to build orchard-publish from; required, so no caller builds an unreviewed main with its signing key in the environment
         type: string
-        required: false
-        default: main
+        required: true
       create-release:
         description: Attach the oci-archive to a release named after the tag
         type: boolean
@@ -99,7 +98,7 @@ jobs:
       matrix: ${{ fromJSON(inputs.matrix || '{"include":[{"runner":"ubuntu-latest"}]}') }}
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch head
@@ -121,7 +120,7 @@ jobs:
           orchard-publish "${{ inputs.manifest-path }}" \
             --upload-only --arch "${{ matrix.arch }}" --out dist "${args[@]}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: asset-${{ matrix.arch }}
           path: dist/*.asset.json
@@ -183,9 +182,9 @@ jobs:
     if: github.event_name == 'workflow_call'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: asset-*
           path: dist

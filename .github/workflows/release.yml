@@ -32,7 +32,13 @@ permissions:
   contents: write
 
 jobs:
+  # the same fmt, clippy and test gates as CI: nothing below builds
+  # until the tagged tree passes them
+  gates:
+    uses: ./.github/workflows/ci.yml
+
   deb-rpm:
+    needs: gates
     strategy:
       matrix:
         include:
@@ -124,6 +130,7 @@ jobs:
             packaging/minisign.pub
 
   apk:
+    needs: gates
     strategy:
       matrix:
         include:
@@ -180,6 +187,7 @@ jobs:
             packaging/minisign.pub
 
   arch:
+    needs: gates
     # x86_64 only for now: the arm64v8 archlinux image leg is untested
     # (the deb/rpm/apk legs carry both architectures). A follow-up
     # brings the arm leg once this one is proven on a tag.
@@ -229,7 +237,7 @@ jobs:
     needs: [deb-rpm, apk, arch]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set the release notes from the changelog
         env:

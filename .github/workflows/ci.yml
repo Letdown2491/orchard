@@ -4,34 +4,29 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release.yml and self-publish.yml call this before they build
+  # anything, so a tag ships only a tree that passed the same gates
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  check-and-test:
+  gates:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Build the dev image
-        run: |
-          podman build -t localhost/orchard-dev-rust \
-            -f containers/orchard-dev-rust.containerfile containers/
+      # build.sh is the one place that knows the container's shape (the
+      # project bind mount keeps :Z, the cargo/rustup volumes stay
+      # unlabeled; see AGENTS.md), and rust-toolchain.toml the one that
+      # names the toolchain and its components. No cache yet; the
+      # toolchain and registry download each run.
+      - name: Format
+        run: ./scripts/build.sh fmt --all --check
 
-      # Same shape as scripts/build.sh: the project bind mount keeps
-      # :Z, the cargo/rustup volumes stay unlabeled (see AGENTS.md).
-      # No cache yet; the toolchain and registry download each run.
-      - name: Check and test
-        run: |
-          podman run --rm \
-            -v "$PWD":/work:Z -w /work \
-            -v orchard-cargo-home:/root/.cargo \
-            -v orchard-rustup-home:/root/.rustup \
-            localhost/orchard-dev-rust \
-            bash -c '
-              if [ ! -x /root/.cargo/bin/cargo ]; then
-                curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs |
-                  sh -s -- -y --profile minimal --default-toolchain 1.98.1
-              fi
-              export PATH=/root/.cargo/bin:$PATH
-              cargo check --workspace
-              cargo test --workspace
-            '
+      - name: Lint
+        run: ./scripts/build.sh clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: ./scripts/build.sh test --locked --workspace --all-targets

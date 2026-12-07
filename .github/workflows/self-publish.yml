@@ -31,7 +31,13 @@ permissions:
   packages: write
 
 jobs:
+  # the same fmt, clippy and test gates as CI, before anything is
+  # built, pushed or signed
+  gates:
+    uses: ./.github/workflows/ci.yml
+
   prepare:
+    needs: gates
     strategy:
       fail-fast: false
       matrix:
@@ -42,13 +48,13 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install podman
         run: sudo apt-get update && sudo apt-get install -y podman
 
       - name: Build
-        run: ./scripts/build.sh build --release
+        run: ./scripts/build.sh build --release --locked
 
       - name: Assemble the app tree
         run: ./self/assemble.sh
@@ -67,13 +73,13 @@ jobs:
             --upload-only --arch "${{ matrix.arch }}" --out dist \
             --registry "ghcr.io/${GITHUB_REPOSITORY,,}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: asset-${{ matrix.arch }}
           path: dist/*.asset.json
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.arch == 'linux-x86_64'
         with:
           name: publisher
@@ -128,15 +134,15 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: asset-*
           path: dist
           merge-multiple: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: publisher
           path: dist/bin

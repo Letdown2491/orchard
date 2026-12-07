@@ -24,7 +24,7 @@ podman run --rm \
   bash -c '
     if [ ! -x /root/.cargo/bin/cargo ]; then
       curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs |
-        sh -s -- -y --profile minimal --default-toolchain 1.98.1
+        sh -s -- -y --profile minimal --default-toolchain none
     fi
     export PATH=/root/.cargo/bin:$PATH
     cargo "$@"
