@@ -25,6 +25,7 @@
 //! flatpak reconstructs the ostree commit from the layers plus labels at
 //! install time, so no ostree machinery is needed on the publish side.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -189,55 +190,170 @@ pub struct BundleInfo {
     pub metadata: String,
 }
 
-/// Read a bundle file's header. Only the first bytes move: the ini
-/// starts at the `[Application]` section marker and ends at the
-/// header's double-NUL, long before the payload begins.
+/// Read a bundle file's header by key. A flatpak bundle is one
+/// GVariant, an ostree static-delta superblock `(a{sv}t...)`, whose
+/// metadata dictionary comes first and holds `ref` and `metadata` as
+/// strings (and, in a single-file bundle, the delta payload itself,
+/// which is why the dictionary ends near the end of the file). The
+/// dictionary's end offset is the file's last framing offset; its own
+/// offset table names each entry's end, so only the table, each
+/// entry's key and the two wanted values are read, never the payload.
+///
+/// Keys are matched by name, as flatpak does, and a key that appears
+/// twice is refused: a scan for the first `app/` string or the first
+/// `[Application]` text could be steered by a decoy entry placed
+/// before the real one, disclosing one ini while flatpak deploys
+/// another.
 pub fn bundle_metadata(path: &std::path::Path) -> std::io::Result<BundleInfo> {
-    use std::io::Read as _;
     let mut file = std::fs::File::open(path)?;
-    let mut head = [0u8; 64 * 1024];
-    let read = file.read(&mut head)?;
-    let head = &head[..read];
-    if !head.starts_with(b"flatpak\0") {
-        return Err(std::io::Error::new(
+    let len = file.metadata()?.len();
+    let bad = |what: &str| {
+        std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("{} is not a flatpak bundle", path.display()),
-        ));
+            format!(
+                "{} is not a readable flatpak bundle: {what}",
+                path.display()
+            ),
+        )
+    };
+    let mut magic = [0u8; 8];
+    read_at(&mut file, 0, &mut magic)?;
+    if &magic != b"flatpak\0" {
+        return Err(bad("no flatpak magic"));
     }
-    let start = head
-        .windows(13)
-        .position(|w| w == b"[Application]")
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("{} carries no [Application] section", path.display()),
-            )
-        })?;
-    let end = head[start..]
-        .windows(2)
-        .position(|w| w == b"\0\0")
-        .map(|p| start + p)
-        .unwrap_or(read);
+    let dict = bundle_dictionary(&mut file, len).map_err(|err| bad(&err))?;
+    let flatpak_ref = dict.get("ref").ok_or_else(|| bad("no ref"))?.clone();
+    let metadata = dict
+        .get("metadata")
+        .ok_or_else(|| bad("no metadata"))?
+        .clone();
     Ok(BundleInfo {
-        flatpak_ref: header_ref(head),
-        metadata: String::from_utf8_lossy(&head[start..end]).into_owned(),
+        flatpak_ref,
+        metadata,
     })
 }
 
-/// The deploy ref rides the header before the metadata: a
-/// length-prefixed string after the magic and sizes. Scan for the
-/// `app/` (or `runtime/`) prefix and read to the first NUL, which is
-/// tolerant of the exact header layout across bundle versions.
-fn header_ref(head: &[u8]) -> String {
-    for prefix in [b"app/".as_slice(), b"runtime/".as_slice()] {
-        if let Some(start) = head.windows(prefix.len()).position(|w| w == prefix) {
-            let rest = &head[start..];
-            if let Some(nul) = rest.iter().position(|b| *b == 0) {
-                return String::from_utf8_lossy(&rest[..nul]).into_owned();
-            }
-        }
+/// The largest value read out of a bundle header: refs and metadata
+/// inis are a few KiB.
+const BUNDLE_VALUE_CAP: u64 = 1024 * 1024;
+/// The most dictionary entries a bundle header may carry: real ones
+/// have a couple of dozen (keys plus delta parts).
+const BUNDLE_ENTRY_CAP: u64 = 65_536;
+
+/// The string entries `ref` and `metadata` of a bundle's metadata
+/// dictionary. Errors name what was malformed.
+fn bundle_dictionary(
+    file: &mut std::fs::File,
+    len: u64,
+) -> Result<HashMap<String, String>, String> {
+    // the superblock tuple's last framing offset ends its first
+    // variable-sized member, the a{sv}
+    let dict_end = read_offset(file, len, len)?;
+    if dict_end == 0 || dict_end > len {
+        return Err("dictionary end out of range".into());
     }
-    String::new()
+    // the array's offset table: its last entry ends the last element,
+    // which is where the table starts
+    let size = offset_size(dict_end);
+    let table_start = read_offset(file, dict_end, dict_end)?;
+    if table_start > dict_end - size || !(dict_end - table_start).is_multiple_of(size) {
+        return Err("dictionary offset table out of range".into());
+    }
+    let count = (dict_end - table_start) / size;
+    if count > BUNDLE_ENTRY_CAP {
+        return Err("too many dictionary entries".into());
+    }
+    let mut table = vec![0u8; (dict_end - table_start) as usize];
+    read_at(file, table_start, &mut table).map_err(|err| err.to_string())?;
+    let mut found = HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut start = 0u64;
+    for chunk in table.chunks(size as usize) {
+        let end = le_offset(chunk);
+        if end < start || end > table_start {
+            return Err("dictionary entry out of range".into());
+        }
+        let entry_len = end - start;
+        let entry_size = offset_size(entry_len);
+        if entry_len < entry_size {
+            return Err("dictionary entry too short".into());
+        }
+        // a {sv} entry: the key, NUL-terminated, ends at the entry's
+        // own framing offset; the variant starts 8-aligned after it
+        let key_end = read_offset(file, end, entry_len)?;
+        if key_end == 0 || key_end > entry_len - entry_size || key_end > 256 {
+            return Err("dictionary key out of range".into());
+        }
+        let mut key = vec![0u8; key_end as usize];
+        read_at(file, start, &mut key).map_err(|err| err.to_string())?;
+        if key.pop() != Some(0) {
+            return Err("dictionary key not terminated".into());
+        }
+        let key = String::from_utf8(key).map_err(|_| "dictionary key not utf-8".to_string())?;
+        if !seen.insert(key.clone()) {
+            return Err(format!("dictionary key {key:?} appears twice"));
+        }
+        if key == "ref" || key == "metadata" {
+            let value_start = start + key_end.div_ceil(8) * 8;
+            let value_end = end - entry_size;
+            if value_start > value_end || value_end - value_start > BUNDLE_VALUE_CAP {
+                return Err(format!("{key} value out of range"));
+            }
+            let mut variant = vec![0u8; (value_end - value_start) as usize];
+            read_at(file, value_start, &mut variant).map_err(|err| err.to_string())?;
+            // a variant: the value, a NUL, then its type string
+            let sep = variant
+                .iter()
+                .rposition(|b| *b == 0)
+                .ok_or_else(|| format!("{key} variant has no type"))?;
+            if &variant[sep + 1..] != b"s" {
+                return Err(format!("{key} is not a string"));
+            }
+            let value = variant[..sep]
+                .strip_suffix(b"\0")
+                .ok_or_else(|| format!("{key} string not terminated"))?;
+            let value =
+                String::from_utf8(value.to_vec()).map_err(|_| format!("{key} is not utf-8"))?;
+            found.insert(key, value);
+        }
+        start = end.div_ceil(8) * 8;
+    }
+    Ok(found)
+}
+
+/// GVariant's framing offset width for a container of `size` bytes.
+fn offset_size(size: u64) -> u64 {
+    match size {
+        0..=0xff => 1,
+        0x100..=0xffff => 2,
+        0x1_0000..=0xffff_ffff => 4,
+        _ => 8,
+    }
+}
+
+/// The little-endian framing offset ending at `end`, for a container
+/// of `container` bytes.
+fn read_offset(file: &mut std::fs::File, end: u64, container: u64) -> Result<u64, String> {
+    let size = offset_size(container);
+    if end < size {
+        return Err("offset before the start of the file".into());
+    }
+    let mut buf = vec![0u8; size as usize];
+    read_at(file, end - size, &mut buf).map_err(|err| err.to_string())?;
+    Ok(le_offset(&buf))
+}
+
+fn le_offset(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .rev()
+        .fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte))
+}
+
+fn read_at(file: &mut std::fs::File, at: u64, buf: &mut [u8]) -> std::io::Result<()> {
+    use std::io::{Read as _, Seek as _};
+    file.seek(std::io::SeekFrom::Start(at))?;
+    file.read_exact(buf)
 }
 
 /// Update everything the `orchard` remote serves (plus whatever else is stale).
@@ -458,26 +574,140 @@ mod tests {
             .collect()
     }
 
-    /// A synthetic bundle header: magic, junk header bytes, the deploy
-    /// ref, then the metadata ini closed by the double-NUL and
-    /// followed by payload bytes.
+    /// GVariant serialization, just enough for a bundle superblock:
+    /// `{sv}` entries, an `a{sv}` array, and a `(a{sv}ay)` tuple.
+    mod gvariant {
+        pub fn offset_size(size: usize) -> usize {
+            super::super::offset_size(size as u64) as usize
+        }
+
+        fn pad(buf: &mut Vec<u8>) {
+            while !buf.len().is_multiple_of(8) {
+                buf.push(0);
+            }
+        }
+
+        fn frame(mut body: Vec<u8>, offsets: &[usize]) -> Vec<u8> {
+            let size = [1, 2, 4, 8]
+                .into_iter()
+                .find(|s| offset_size(body.len() + offsets.len() * s) == *s)
+                .unwrap();
+            for offset in offsets {
+                body.extend_from_slice(&offset.to_le_bytes()[..size]);
+            }
+            body
+        }
+
+        pub fn entry(key: &str, value: &[u8], ty: &str) -> Vec<u8> {
+            let mut buf = key.as_bytes().to_vec();
+            buf.push(0);
+            let key_end = buf.len();
+            pad(&mut buf);
+            buf.extend_from_slice(value);
+            buf.push(0);
+            buf.extend_from_slice(ty.as_bytes());
+            frame(buf, &[key_end])
+        }
+
+        pub fn string(key: &str, value: &str) -> Vec<u8> {
+            let mut bytes = value.as_bytes().to_vec();
+            bytes.push(0);
+            entry(key, &bytes, "s")
+        }
+
+        pub fn bundle(entries: &[Vec<u8>]) -> Vec<u8> {
+            let mut array = Vec::new();
+            let mut ends = Vec::new();
+            for entry in entries {
+                pad(&mut array);
+                array.extend_from_slice(entry);
+                ends.push(array.len());
+            }
+            let array = frame(array, &ends);
+            let dict_end = array.len();
+            let mut tuple = array;
+            tuple.extend_from_slice(b"payload-bytes-past-the-dictionary");
+            frame(tuple, &[dict_end])
+        }
+    }
+
+    const INI: &str =
+        "[Application]\nname=com.example.Zap\nruntime=org.freedesktop.Platform/x86_64/25.08\n";
+
+    fn write_bundle(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "orchard-bundle-{name}-{}.flatpak",
+            std::process::id()
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
     #[test]
     fn bundle_metadata_reads_ref_and_ini() {
-        let mut bytes = b"flatpak\0".to_vec();
-        bytes.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]); // version + sizes
-        bytes.extend_from_slice(b"\x13\0\0\0app/com.example.Zap/x86_64/stable\0");
-        bytes.extend_from_slice(b"\x1e\0\0\0");
-        let ini =
-            "[Application]\nname=com.example.Zap\nruntime=org.freedesktop.Platform/x86_64/25.08\n";
-        bytes.extend_from_slice(ini.as_bytes());
-        bytes.extend_from_slice(b"\0\0payload-bytes-past-the-header");
-        let path = std::env::temp_dir().join("orchard-bundle-header-test.flatpak");
-        std::fs::write(&path, &bytes).unwrap();
-
+        let bytes = gvariant::bundle(&[
+            gvariant::entry("flatpak", &1u32.to_le_bytes(), "u"),
+            gvariant::string("ref", "app/com.example.Zap/x86_64/stable"),
+            gvariant::string("metadata", INI),
+            gvariant::entry("appdata", &[0x1f, 0x8b, 0, 0], "ay"),
+        ]);
+        let path = write_bundle("plain", &bytes);
         let info = bundle_metadata(&path).unwrap();
         assert_eq!(info.flatpak_ref, "app/com.example.Zap/x86_64/stable");
-        assert_eq!(info.metadata, ini);
-        assert!(!info.metadata.contains("payload"));
+        assert_eq!(info.metadata, INI);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The disclosure attack: a decoy ref and a harmless ini under
+    /// unknown keys ahead of the real ones. flatpak reads the real
+    /// keys by name; so must the disclosure.
+    #[test]
+    fn decoy_entries_before_the_real_keys_are_ignored() {
+        let real_ini = "[Application]\nname=com.example.Zap\n\n[Context]\nfilesystems=home;\n";
+        let bytes = gvariant::bundle(&[
+            gvariant::entry("flatpak", &1u32.to_le_bytes(), "u"),
+            gvariant::string("a-decoy-ref", "app/../../../Documents/x86_64/stable"),
+            gvariant::string("a-decoy-ini", INI),
+            gvariant::string("ref", "app/com.example.Zap/x86_64/stable"),
+            gvariant::string("metadata", real_ini),
+        ]);
+        let path = write_bundle("decoy", &bytes);
+        let info = bundle_metadata(&path).unwrap();
+        assert_eq!(info.flatpak_ref, "app/com.example.Zap/x86_64/stable");
+        assert_eq!(info.metadata, real_ini);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_key_given_twice_is_refused() {
+        let bytes = gvariant::bundle(&[
+            gvariant::entry("flatpak", &1u32.to_le_bytes(), "u"),
+            gvariant::string("ref", "app/com.example.Zap/x86_64/stable"),
+            gvariant::string("metadata", INI),
+            gvariant::string("metadata", "[Application]\nname=com.example.Zap\n"),
+        ]);
+        let path = write_bundle("twice", &bytes);
+        assert!(bundle_metadata(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Every truncation of a valid bundle is an error, never a panic
+    /// or a wrong answer.
+    #[test]
+    fn truncated_bundles_fail_cleanly() {
+        let bytes = gvariant::bundle(&[
+            gvariant::entry("flatpak", &1u32.to_le_bytes(), "u"),
+            gvariant::string("ref", "app/com.example.Zap/x86_64/stable"),
+            gvariant::string("metadata", INI),
+        ]);
+        let path =
+            std::env::temp_dir().join(format!("orchard-bundle-cut-{}.flatpak", std::process::id()));
+        for cut in 0..bytes.len() {
+            std::fs::write(&path, &bytes[..cut]).unwrap();
+            if let Ok(info) = bundle_metadata(&path) {
+                panic!("a {cut}-byte prefix parsed as {info:?}");
+            }
+        }
         std::fs::remove_file(&path).unwrap();
     }
 
