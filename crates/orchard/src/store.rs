@@ -2373,6 +2373,7 @@ impl StoreRoot {
             let agent = http_agent();
             let _ = agent
                 .post(&format!("http://127.0.0.1:{INDEXD_PORT}/v1/cache"))
+                .set(orchard_indexd::CLEAR_CACHE_HEADER, "1")
                 .call();
             // the writer's next tick (3s) does the actual emptying;
             // one extra beat keeps the reading honest

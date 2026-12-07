@@ -1257,13 +1257,46 @@ fn proxy_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
 
 /// Clear absorbed events: the feed refills from the relays on their
 /// next pass, and the disk cache empties on the writer's next tick.
-async fn clear_cache(State(state): State<ServerState>) -> &'static str {
+/// The header the client sends with a cache clear. A web page can't
+/// add a custom header to a cross-origin POST without a CORS
+/// preflight, which this service never answers, so requiring it keeps
+/// any site the user visits from clearing a local indexd.
+pub const CLEAR_CACHE_HEADER: &str = "x-orchard-clear-cache";
+
+/// POST /v1/cache: empty the feed and re-subscribe. Local only: a
+/// hosted indexd (a public URL that isn't loopback) refuses it, since
+/// one request a second from anyone would keep the catalog empty and
+/// re-verify every relay's backfill. The reverse proxy in front of a
+/// hosted daemon connects from loopback, so the peer address can't
+/// decide this; the configured public URL can.
+async fn clear_cache(
+    State(state): State<ServerState>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    let local = state
+        .public_url
+        .as_deref()
+        .is_none_or(orchard_core::oci::is_loopback_url);
+    if !local {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            "clearing the cache is only available on a local indexd\n",
+        )
+            .into_response();
+    }
+    if !headers.contains_key(CLEAR_CACHE_HEADER) {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            "a cache clear needs the x-orchard-clear-cache header\n",
+        )
+            .into_response();
+    }
     state.document.clear();
     // a fresh subscription re-delivers what the feed just dropped
     if let Some(reset) = &state.relays_reset {
         reset.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    "cleared"
+    "cleared".into_response()
 }
 
 /// Bind and serve. The port is reachable from the host even when Orchard runs
@@ -1693,6 +1726,52 @@ mod tests {
         assert_eq!(name, "hello");
         assert!(parse_registry_location("file:///some/layout").is_none());
         assert!(parse_registry_location("https://ghcr.io/v2/a/b/manifests/sha256:x").is_some());
+    }
+
+    /// The cache clear: refused on a hosted indexd outright, refused
+    /// locally without the client's header (a cross-site POST), and
+    /// honoured with it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cache_clear_is_local_and_needs_the_header() {
+        async fn serve_with(
+            public_url: Option<&str>,
+        ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+            let router = router(ServerState {
+                document: Arc::new(sample_catalog()),
+                relays_reset: None,
+                relays_health: None,
+                public_url: public_url.map(str::to_string),
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                axum::serve(listener, router).await.unwrap();
+            });
+            (addr, server)
+        }
+        let agent = ureq::AgentBuilder::new().build();
+        let status = |addr: std::net::SocketAddr, header: bool| {
+            let request = agent.post(&format!("http://{addr}/v1/cache"));
+            let request = if header {
+                request.set(CLEAR_CACHE_HEADER, "1")
+            } else {
+                request
+            };
+            match request.call() {
+                Ok(response) => response.status(),
+                Err(ureq::Error::Status(code, _)) => code,
+                Err(err) => panic!("{err}"),
+            }
+        };
+
+        let (hosted, server) = serve_with(Some("https://index.example.com")).await;
+        assert_eq!(tokio::task::block_in_place(|| status(hosted, true)), 403);
+        server.abort();
+
+        let (local, server) = serve_with(Some("http://127.0.0.1:7780")).await;
+        assert_eq!(tokio::task::block_in_place(|| status(local, false)), 403);
+        assert_eq!(tokio::task::block_in_place(|| status(local, true)), 200);
+        server.abort();
     }
 
     #[tokio::test(flavor = "multi_thread")]
