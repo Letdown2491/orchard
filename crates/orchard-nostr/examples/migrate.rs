@@ -75,7 +75,7 @@ fn run() -> Result<()> {
             generated
         }
     };
-    println!("migrating publisher {}", keys.get_public_key()?.to_string());
+    println!("migrating publisher {}", keys.get_public_key()?);
     let mut builder = EventBuilder::new(Kind::Custom(orchard_nostr::KIND_MIGRATION as u16), "")
         .tag(Tag::custom("d", [app_id.as_str()]));
     if let Some(successor) = &successor {
@@ -83,7 +83,7 @@ fn run() -> Result<()> {
     }
     let event = builder.finalize(&keys)?;
     for relay_url in &relays {
-        relay::send(relay_url, &[event.clone()])?;
+        relay::send(relay_url, std::slice::from_ref(&event))?;
     }
     match successor {
         Some(successor) => println!(

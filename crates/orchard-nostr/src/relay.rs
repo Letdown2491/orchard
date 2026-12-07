@@ -926,7 +926,6 @@ mod tests {
     /// this test asserts the error path exists and is named.
     #[test]
     fn send_to_a_dead_relay_errors_instead_of_hanging() {
-        use crate::events::Listing;
         use nostr::prelude::Keys;
         let keys = Keys::generate();
         let listing = signed(

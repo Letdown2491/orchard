@@ -141,6 +141,20 @@ struct ChainedInstall {
     label: &'static str,
 }
 
+/// A parsed AppStream file's modification time and length, keyed by
+/// path: the periodic re-read skips files whose stamp is unchanged.
+type ReviewedStamps = HashMap<String, (std::time::SystemTime, u64)>;
+
+/// A visible row's lazy digest check: the row key, the artifact
+/// location, the pinned digest, the app id and the publisher key.
+type DigestJob = (
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+);
+
 /// Which section of the catalog list is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Filter {
@@ -276,7 +290,7 @@ pub struct StoreRoot {
     /// The reviewed channels' appstream stamps, (mtime, size) per
     /// remote at the last parse: the periodic re-read re-parses only
     /// the files flatpak has rewritten since.
-    reviewed_stamps: HashMap<String, (std::time::SystemTime, u64)>,
+    reviewed_stamps: ReviewedStamps,
     /// Remote images resolved through the disk cache: url -> path, or
     /// None when the fetch failed.
     fetched: HashMap<String, Option<PathBuf>>,
@@ -1406,11 +1420,11 @@ impl StoreRoot {
         dest: std::path::PathBuf,
     ) -> anyhow::Result<oci::VerifyReport> {
         let mut report = oci::verify_bundle(&url, pinned.as_deref(), &dest)?;
-        if report.metadata.is_none() {
-            if let Ok(info) = orchard_flatpak::bundle_metadata(&dest) {
-                report.flatpak_ref = Some(info.flatpak_ref);
-                report.metadata = Some(info.metadata);
-            }
+        if report.metadata.is_none()
+            && let Ok(info) = orchard_flatpak::bundle_metadata(&dest)
+        {
+            report.flatpak_ref = Some(info.flatpak_ref);
+            report.metadata = Some(info.metadata);
         }
         Ok(report)
     }
@@ -3301,8 +3315,8 @@ impl StoreRoot {
             // not stick (observed once on flatpak 1.18.4)
             let mut chain = None;
             let mut chain_failed = None;
-            if status.as_ref().is_ok_and(|s| s.success()) {
-                if let Some(next) = then {
+            if status.as_ref().is_ok_and(|s| s.success())
+                && let Some(next) = then {
                     let ChainedInstall { cmd, verify, then, label } = next;
                     match verify {
                         None => {
@@ -3336,7 +3350,6 @@ impl StoreRoot {
                         }
                     }
                 }
-            }
             let _ = this.update(cx, |this, cx| {
                 let cancelled = this
                     .jobs
@@ -4207,13 +4220,7 @@ impl StoreRoot {
         // rows entering the list earn the row badge the way a page
         // open does, so the badge is not a page-visit souvenir
         if self.filter != Filter::Publisher {
-            let digest_jobs: Vec<(
-                String,
-                Option<String>,
-                Option<String>,
-                String,
-                Option<String>,
-            )> = range
+            let digest_jobs: Vec<DigestJob> = range
                 .clone()
                 .filter_map(|ix| {
                     let app = &self.apps[*rows.get(ix)?];
@@ -4897,7 +4904,7 @@ impl StoreRoot {
                             .iter()
                             .filter(|pick| {
                                 self.deployment(&app_id, Some(&pick.channel))
-                                    .map_or(true, |info| {
+                                    .is_none_or(|info| {
                                         version_outdated(
                                             info.version.as_deref().unwrap_or(""),
                                             &pick.version,
@@ -7129,7 +7136,7 @@ impl Render for StoreRoot {
                             .children(
                                 (!self.relay_health.is_empty()
                                     && self.relay_health.values().all(|status| !status.connected))
-                                .then(|| " · relays unreachable"),
+                                .then_some(" · relays unreachable"),
                             ),
                     )
                     .child(div().flex_1())
@@ -7381,7 +7388,7 @@ impl StoreRoot {
                     });
                 if let Some(note) = key_note {
                     body.push(' ');
-                    body.push_str(&note);
+                    body.push_str(note);
                 }
                 (
                     format!("Update {}?", name),
@@ -7644,7 +7651,7 @@ impl StoreRoot {
                     .iter()
                     .filter(|pick| {
                         self.deployment(&app.app_id, Some(&pick.channel))
-                            .map_or(true, |info| {
+                            .is_none_or(|info| {
                                 version_outdated(
                                     info.version.as_deref().unwrap_or(""),
                                     &pick.version,
@@ -8175,7 +8182,7 @@ impl StoreRoot {
                             .children(
                                 health_map
                                     .get(url.as_str())
-                                    .map(|status| relay_status_badge(status))
+                                    .map(relay_status_badge)
                                     .map(|badge| badge.into_any_element()),
                             ),
                     )
@@ -9352,12 +9359,8 @@ fn refresh_channel(channel: RemoteChannel) -> Option<(Vec<StoreApp>, RemoteChann
 /// stamps of the files it parsed, for the next read's comparison.
 fn reparse_reviewed(
     channels: Vec<RemoteChannel>,
-    stamps: HashMap<String, (std::time::SystemTime, u64)>,
-) -> (
-    Vec<StoreApp>,
-    Vec<RemoteChannel>,
-    HashMap<String, (std::time::SystemTime, u64)>,
-) {
+    stamps: ReviewedStamps,
+) -> (Vec<StoreApp>, Vec<RemoteChannel>, ReviewedStamps) {
     let arch = orchard_core::host_ref_arch();
     let mut apps = Vec::new();
     let mut rendered = Vec::new();
@@ -10090,7 +10093,7 @@ fn send_signed(
         &unsigned,
     )?;
     for url in relays {
-        orchard_nostr::relay::send(&url, std::slice::from_ref(&event))?;
+        orchard_nostr::relay::send(url, std::slice::from_ref(&event))?;
     }
     Ok(())
 }
@@ -10550,7 +10553,7 @@ mod tests {
 
     fn catalog_fixture(name: &str, published_at: i64) -> CatalogApp {
         CatalogApp {
-            app_id: format!("com.example.{name}").into(),
+            app_id: format!("com.example.{name}"),
             name: name.into(),
             summary: "A demo app".into(),
             description: None,
@@ -10814,7 +10817,7 @@ mod tests {
         // catalog and its channel joins the list behind the built-ins
         let (merged, channels) = merge_reviewed_channels(
             vec![old],
-            &[flathub.clone()],
+            std::slice::from_ref(&flathub),
             vec![fresh],
             vec![flatpark.clone()],
         );

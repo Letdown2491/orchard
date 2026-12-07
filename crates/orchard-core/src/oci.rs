@@ -676,6 +676,9 @@ impl<'a> RegistryFetch<'a> {
         }
     }
 
+    // ureq's own error type: its size is not ours to shrink, and the
+    // caller matches on its variants
+    #[allow(clippy::result_large_err)]
     fn send(
         &self,
         url: &str,

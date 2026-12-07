@@ -1096,13 +1096,13 @@ fn digest_agrees(digest: Option<&str>, location: Option<&str>) -> bool {
     };
     let Some(at) = location.rfind('@') else {
         // not an oci pin
-        if location.starts_with("http") {
-            if let Some(segment) = location.rsplit('/').next() {
-                let hex = segment.trim_end_matches(".flatpak");
-                let is_hex64 = hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit());
-                if is_hex64 && !format!("sha256:{hex}").eq_ignore_ascii_case(digest) {
-                    return false;
-                }
+        if location.starts_with("http")
+            && let Some(segment) = location.rsplit('/').next()
+        {
+            let hex = segment.trim_end_matches(".flatpak");
+            let is_hex64 = hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit());
+            if is_hex64 && !format!("sha256:{hex}").eq_ignore_ascii_case(digest) {
+                return false;
             }
         }
         return true;
@@ -1640,10 +1640,6 @@ mod tests {
         );
     }
 
-    /// The migration case: the old key's designation hands the app id
-    /// to the successor, whose listing then stands alone instead of
-    /// doubling the row.
-
     /// The live migration event from the dev relay, absorbed cold:
     /// signature, tags, and map placement all hold for real data.
     #[test]
@@ -2076,7 +2072,7 @@ mod tests {
         let newer = EventBuilder::new(Kind::Custom(KIND_APP as u16), "New description.")
             .tag(Tag::custom("d", ["com.example.Hello"]))
             .tag(Tag::custom("f", ["linux-x86_64"]))
-            .custom_created_at(Timestamp::from(old.created_at + 60))
+            .custom_created_at(old.created_at + 60)
             .finalize(&keys)
             .unwrap();
         // a full chain beneath, so the projection has something to show
@@ -2139,7 +2135,7 @@ mod tests {
             .tag(Tag::custom("version", ["2.0.0"]))
             .tag(Tag::custom("c", ["beta"]))
             .tag(Tag::custom("e", [asset_id.as_str()]))
-            .custom_created_at(Timestamp::from(stable.created_at + 60))
+            .custom_created_at(stable.created_at + 60)
             .finalize(&keys)
             .unwrap();
         let mut feed = Feed::new();

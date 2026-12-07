@@ -691,7 +691,7 @@ async fn web_detail(
     let Some(_newest) = rows.first() else {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     };
-    rows.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.published_at));
     // reviews for this app, newest first (the page renders the newest
     // few in full and counts the rest)
     let mut reviews: Vec<orchard_core::model::Review> = state
@@ -702,7 +702,7 @@ async fn web_detail(
         .filter(|review| review.app_id == app_id)
         .cloned()
         .collect();
-    reviews.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    reviews.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     let base = state
         .public_url
         .clone()

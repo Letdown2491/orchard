@@ -10,7 +10,7 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(3).is_some() {
         return probe(
             &std::env::args().nth(1).unwrap(),
-            &std::env::args().nth(3).unwrap().trim_start_matches("--"),
+            std::env::args().nth(3).unwrap().trim_start_matches("--"),
         );
     }
     let path = std::env::args()

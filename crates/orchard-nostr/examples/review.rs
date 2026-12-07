@@ -67,7 +67,7 @@ fn run() -> Result<()> {
             generated
         }
     };
-    println!("reviewing as {}", keys.get_public_key()?.to_string());
+    println!("reviewing as {}", keys.get_public_key()?);
     let mut builder = EventBuilder::new(Kind::Custom(orchard_nostr::KIND_REVIEW as u16), &content)
         .tag(Tag::custom("d", [app_id.as_str()]));
     if let Some(rating) = &rating {
@@ -75,7 +75,7 @@ fn run() -> Result<()> {
     }
     let event = builder.finalize(&keys)?;
     for relay_url in &relays {
-        relay::send(relay_url, &[event.clone()])?;
+        relay::send(relay_url, std::slice::from_ref(&event))?;
     }
     println!("review published: {app_id}");
     Ok(())

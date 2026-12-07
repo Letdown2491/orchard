@@ -169,9 +169,9 @@ mod tests {
         // (1 filter byte + width bytes)
         use std::io::Read as _;
         let (width, height) = dimensions;
-        let decoded = flate2::read::ZlibDecoder::new(idat.as_slice())
-            .bytes()
-            .collect::<Result<Vec<u8>, _>>()
+        let mut decoded = Vec::new();
+        flate2::read::ZlibDecoder::new(idat.as_slice())
+            .read_to_end(&mut decoded)
             .unwrap();
         assert_eq!(
             decoded.len(),

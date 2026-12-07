@@ -198,7 +198,7 @@ fn build_layer_tar(tree: &Path, app_id: &str, version: &str) -> Result<Vec<u8>> 
     header.set_size(xml_gz.len() as u64);
     builder.append_data(
         &mut header,
-        &format!("files/share/app-info/xmls/{app_id}.xml.gz"),
+        format!("files/share/app-info/xmls/{app_id}.xml.gz"),
         xml_gz.as_slice(),
     )?;
     builder.finish()?;

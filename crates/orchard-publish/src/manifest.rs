@@ -160,14 +160,14 @@ pub fn load(path: &Path) -> Result<Manifest> {
     // shows and the flatpak branch is what it deploys, so a declared
     // branch that contradicts the channel fails before anything is
     // built or pushed
-    if let Some(branch) = &manifest.release.branch {
-        if canonical_branch(Some(branch)) != canonical_branch(Some(&manifest.release.channel)) {
-            bail!(
-                "manifest: release.branch {:?} does not match release.channel {:?}",
-                branch,
-                manifest.release.channel
-            );
-        }
+    if let Some(branch) = &manifest.release.branch
+        && canonical_branch(Some(branch)) != canonical_branch(Some(&manifest.release.channel))
+    {
+        bail!(
+            "manifest: release.branch {:?} does not match release.channel {:?}",
+            branch,
+            manifest.release.channel
+        );
     }
     // resolve the description file and the artifact tree now, so later
     // stages can treat them as plain paths

@@ -246,11 +246,11 @@ pub fn list_page(apps: &[CatalogApp], sort: Sort, page_number: usize) -> String 
         newest.push(app);
     }
     match sort {
-        Sort::Updated => newest.sort_by(|a, b| b.published_at.cmp(&a.published_at)),
-        Sort::Name => newest.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+        Sort::Updated => newest.sort_by_key(|a| std::cmp::Reverse(a.published_at)),
+        Sort::Name => newest.sort_by_key(|a| a.name.to_lowercase()),
     }
     let total_pages = (newest.len() / PER_PAGE)
-        + usize::from(newest.len() % PER_PAGE > 0)
+        + usize::from(!newest.len().is_multiple_of(PER_PAGE))
         + usize::from(newest.is_empty());
     // 1-based; out-of-range pages clamp to the ends instead of 404ing
     // (a stale link lands somewhere sensible)
@@ -356,9 +356,7 @@ pub fn detail_page(
 ) -> String {
     // The oci+ remote URL: same host, oci+ scheme (oci+https for https,
     // oci+http for plain http; only a loopback deployment is http).
-    let remote_url = if base.starts_with("https://") {
-        format!("oci+{base}")
-    } else if base.starts_with("http://") {
+    let remote_url = if base.starts_with("https://") || base.starts_with("http://") {
         format!("oci+{base}")
     } else {
         base.to_string()
@@ -749,7 +747,7 @@ mod tests {
         let mut app = sample_app("com.example.X", "1.0.0", 200);
         app.categories = vec!["Utility".into(), "Network".into()];
         app.icon_url = Some("https://example.com/icon.png".into());
-        let reviews = vec![
+        let reviews = [
             Review {
                 app_id: "com.example.X".into(),
                 pubkey: "abcdefgh12345678abcdefgh12345678".into(),
@@ -804,7 +802,7 @@ mod tests {
         // the route hands the page reviews newest first; the five
         // newest render in full
         let mut newest: Vec<orchard_core::model::Review> = reviews;
-        newest.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        newest.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         let page = detail_page("https://index.example.com", &app, &[], &newest);
         // five render in full (the newest), the summary counts all 30,
         // and the pointer names where the rest live

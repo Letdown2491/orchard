@@ -17,10 +17,10 @@ fn main() {
         let jsons = feed.event_jsons();
         let mut kinds: std::collections::BTreeMap<u64, usize> = std::collections::BTreeMap::new();
         for json in &jsons {
-            if let Ok(event) = serde_json::from_str::<serde_json::Value>(json) {
-                if let Some(kind) = event["kind"].as_u64() {
-                    *kinds.entry(kind).or_default() += 1;
-                }
+            if let Ok(event) = serde_json::from_str::<serde_json::Value>(json)
+                && let Some(kind) = event["kind"].as_u64()
+            {
+                *kinds.entry(kind).or_default() += 1;
             }
         }
         println!("absorbed: {} events, kinds {:?}", jsons.len(), kinds);

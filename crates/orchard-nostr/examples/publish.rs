@@ -146,7 +146,7 @@ fn run() -> Result<()> {
             generated
         }
     };
-    println!("publisher {}", keys.get_public_key()?.to_string());
+    println!("publisher {}", keys.get_public_key()?);
 
     // asset first: the release references its event id
     let asset = events::sign_asset(

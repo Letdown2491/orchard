@@ -67,14 +67,14 @@ fn run() -> Result<()> {
             generated
         }
     };
-    println!("publisher {}", keys.get_public_key()?.to_string());
+    println!("publisher {}", keys.get_public_key()?);
     let mut builder = EventBuilder::new(Kind::ContactList, "");
     for pk in &follows {
         builder = builder.tag(Tag::custom("p", [pk.as_str()]));
     }
     let event = builder.finalize(&keys)?;
     for relay_url in &relays {
-        relay::send(relay_url, &[event.clone()])?;
+        relay::send(relay_url, std::slice::from_ref(&event))?;
     }
     println!(
         "contact list published: follows {} key{}",

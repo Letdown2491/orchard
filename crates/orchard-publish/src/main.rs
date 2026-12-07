@@ -93,32 +93,33 @@ fn parse_args() -> Result<Args> {
 fn run() -> Result<()> {
     let args = parse_args()?;
     let mut manifest = manifest::load(&args.manifest_path)?;
-    if let Ok(version) = std::env::var("ORCHARD_PUBLISH_VERSION") {
-        if !version.trim().is_empty() {
-            manifest.release.version = version.trim().into();
-        }
+    if let Ok(version) = std::env::var("ORCHARD_PUBLISH_VERSION")
+        && !version.trim().is_empty()
+    {
+        manifest.release.version = version.trim().into();
     }
-    if let Ok(branch) = std::env::var("ORCHARD_PUBLISH_BRANCH") {
-        if !branch.trim().is_empty() {
-            manifest.release.branch = Some(branch.trim().into());
-        }
+    if let Ok(branch) = std::env::var("ORCHARD_PUBLISH_BRANCH")
+        && !branch.trim().is_empty()
+    {
+        manifest.release.branch = Some(branch.trim().into());
     }
     if let Some(arch) = &args.arch {
         manifest.release.arch = arch.clone();
     }
-    if !args.prepare && !args.upload_only && !args.skip_relays && args.relays.is_none() {
-        if let Some(publish) = manifest.publish.as_ref().filter(|p| !p.relays.is_empty()) {
-            if !publish
-                .relays
-                .iter()
-                .any(|url| url == relay::REQUIRED_RELAY)
-            {
-                bail!(
-                    "[publish] relays must include {}; --relays overrides for local tests",
-                    relay::REQUIRED_RELAY
-                );
-            }
-        }
+    if !args.prepare
+        && !args.upload_only
+        && !args.skip_relays
+        && args.relays.is_none()
+        && let Some(publish) = manifest.publish.as_ref().filter(|p| !p.relays.is_empty())
+        && !publish
+            .relays
+            .iter()
+            .any(|url| url == relay::REQUIRED_RELAY)
+    {
+        bail!(
+            "[publish] relays must include {}; --relays overrides for local tests",
+            relay::REQUIRED_RELAY
+        );
     }
     let app_id = &manifest.app.id;
     let version = &manifest.release.version;
@@ -313,16 +314,16 @@ fn run() -> Result<()> {
             homepage: manifest.app.homepage.clone(),
         },
     )?);
-    if let Some(publish) = &manifest.publish {
-        if publish.author_name.is_some() || publish.nip05.is_some() {
-            signed.push(events::sign_profile(
-                &keys,
-                &Profile {
-                    name: publish.author_name.clone(),
-                    nip05: publish.nip05.clone(),
-                },
-            )?);
-        }
+    if let Some(publish) = &manifest.publish
+        && (publish.author_name.is_some() || publish.nip05.is_some())
+    {
+        signed.push(events::sign_profile(
+            &keys,
+            &Profile {
+                name: publish.author_name.clone(),
+                nip05: publish.nip05.clone(),
+            },
+        )?);
     }
     if args.skip_relays {
         for event in &signed {
@@ -371,10 +372,10 @@ fn validate_assets(
         if !platforms.insert(asset.platform.clone()) {
             bail!("duplicate prepared platform");
         }
-        if let Some(url) = &asset.url {
-            if !(url.starts_with("https://") || url.starts_with("http://")) {
-                bail!("manifest URL must use HTTP or HTTPS");
-            }
+        if let Some(url) = &asset.url
+            && !(url.starts_with("https://") || url.starts_with("http://"))
+        {
+            bail!("manifest URL must use HTTP or HTTPS");
         }
     }
     let expected: std::collections::BTreeSet<_> =
