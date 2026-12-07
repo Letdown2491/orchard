@@ -511,13 +511,17 @@ fn the_reusable_workflow_keeps_its_inputs_and_secrets() {
     for (section, required, optional) in [
         (
             "inputs",
-            &["manifest-path", "matrix"][..],
+            // orchard-ref became required in 0.5.5, deliberately: a
+            // default of `main` built an unreviewed publisher with the
+            // caller's signing key in its environment. A caller only
+            // meets this when it bumps its `uses:` pin, and every
+            // documented caller already sets it.
+            &["manifest-path", "matrix", "orchard-ref"][..],
             &[
                 "version",
                 "registry",
                 "relays",
                 "orchard-repository",
-                "orchard-ref",
                 "create-release",
             ][..],
         ),

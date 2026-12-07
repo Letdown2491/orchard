@@ -19,6 +19,7 @@
 #         manifest-path: app.publish.toml
 #         matrix: '{"include":[{"arch":"linux-x86_64","runner":"ubuntu-latest"}]}'
 #         registry: ghcr.io/owner/app
+#         orchard-ref: v0.5.5
 #       secrets:
 #         ORCHARD_NSEC: ${{ secrets.ORCHARD_NSEC }}
 
