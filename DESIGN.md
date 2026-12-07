@@ -27,6 +27,7 @@ client, not a gatekeeper.**
 | Rendezvous relays | A small, public, versioned relay set; every publisher's manifest must include the Orchard-run relay (`wss://relay.orchard.rocks`), enforced by orchard-publish |
 | Identity for publishing | NIP-46 remote signer; the client never sees a secret key, the signer's pubkey is the identity |
 | Reviews | One per identity per app (kind 30065, parameterized replaceable); editing is republishing, the composer pre-fills an existing review |
+| App id ownership | Decided 2026-12-07 (issue #10), ships in 0.6.0. One owner per app id, proven from the id itself (repository proof for `io.github.<account>.*`, an app-id file on the domain for other ids), with first received as the fallback; non-owners are hidden. Rules in "App id ownership" under Trust without review |
 | Confirmations | One confirm modal for every consequential action (install, update, remove, job cancel, settings clears); no two-press arming, nothing configurable |
 | Update checks | The launch check is unconditional (every session, whatever the setting says); the cadence only picks the repeats: Off, Hourly, Daily (default) |
 | Update affordance | No "Update available" badge: the Update button wears the amber itself, on rows and the app page; a publisher-key change is a banner on the page and a line in the confirm modal |
@@ -236,6 +237,17 @@ Zapstore publishers readable on Orchard day one:
 7. **Honest permissions:** read from the artifact itself, human-readable grants with
    risk levels. The sandbox is the mitigation for permissionlessness.
 
+### App id ownership (decided 2026-12-07, issue #10; ships in 0.6.0)
+
+Any key can list any app id, so every app id needs exactly one owner, decided the same way by the client and the hosted indexer. The rule lives once, in `orchard-nostr`.
+
+- **Proof from the app id.** For `io.github.<account>.*`, a repository proof (`orchard.txt` naming the key) in a repository owned by `<account>`; a proof in any other repository proves that repository, not the id. For any other reverse-DNS id, an app-id file at a `/.well-known/` path on the id's domain, listing app ids and the keys allowed to publish them, fetched without redirects (Flathub verifies domain ids the same way). NIP-05 is not proof: shared providers hand out addresses on their domain to anyone, so a NIP-05 address shows the domain vouches for a person, not that the person controls the domain.
+- **First received is the fallback.** With no proof, the owner is the key whose listing was received first: the time the indexer or client received it, never the event's `created_at`, which the signer chooses. indexd keeps receive times with its event cache, seeded once from the cached events' timestamps on the first start that has them.
+- **Proof beats first received,** and an unproven owner is displaced only by proof. Ownership otherwise moves only by a migration signed by the current owner naming this app id (a chain is followed link by link). A proof that stops checking out keeps its last good result for 7 days.
+- **Non-owners are hidden** from browse, search, the hosted remote and the web page. When the owner is unverified, the owner's detail page carries a collapsed line listing the other publishers, so a developer who can't prove the id stays reachable. An app installed from a non-owner keeps its row for that user, marked as such. Uncontested apps carry no "unverified" label: proof shows only as a positive check.
+- **The hosted remote serves one ref per app id,** the owner's, and the web page and `/v2` routing follow the owner. Plain flatpak users of a remote have no pin, so after a change of owner `flatpak update` follows the new owner: the hosted indexer is trusted with the ownership call, as Flathub is.
+- **Re-anchoring.** The client's pin for an installed app is `installed_from` (the key its installed build came from), written only when an install or update succeeds. After a migration, the pin moves on the successor's first update, confirmed with the green "Publisher migrated" disclosure; a revocation before that moves nothing. After a change by proof, nothing moves on its own: the row offers a switch, an ordinary update with the amber disclosure, and the pin moves on confirm (this is also the lost-key recovery path). An app with no pin adopts the owner's key on its first update through Orchard.
+
 ## Flathub ingestion
 
 Read AppStream locally from the user's existing flathub remote: zero mirroring, zero
@@ -393,10 +405,7 @@ sandbox; bump the pin with the runtime the publish manifest targets, and wipe
 
 ## Risks / open questions
 
-- Multi-publisher display: two keys can list one app id outside a standing handover,
-  and the catalog shows both rows. A primary-row-plus-fold policy anchored in signed
-  lineage is proposed and undecided. Related gap: an installed app whose publisher
-  handed over should re-anchor to the successor's row for updates.
+- App id ownership (decided 2026-12-07, see Trust without review; ships in 0.6.0). Residual risks: an unproven id belongs to whoever is received first until someone proves it, and the hosted remote's plain flatpak users follow whatever owner the indexer resolves.
 - GPUI on Linux is its youngest backend; API churns. Pin `0.2.x`; watch signatures.
 - Review spam / sybil resistance: executed defenses are in Trust without review; the
   residual is accepted: a fresh client with no circle can still be flooded with noise,
