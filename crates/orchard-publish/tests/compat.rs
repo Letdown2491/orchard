@@ -258,6 +258,39 @@ fn every_key_source_works_in_the_documented_order() {
     );
 }
 
+/// A key-file resolves against the manifest's directory, like the
+/// tree: running from elsewhere finds the same key.
+#[test]
+fn key_file_resolves_beside_the_manifest() {
+    let project = Project::new("keydir", "", "key-file = \"publisher.key\"");
+    std::fs::write(project.dir.join("publisher.key"), format!("{KEY_C}\n")).unwrap();
+    let elsewhere = std::env::temp_dir();
+    let mut command = project.command(&OFFLINE);
+    command.current_dir(&elsewhere);
+    // the manifest argument becomes absolute so the run starts elsewhere
+    let mut absolute = Command::new(command.get_program());
+    absolute
+        .current_dir(&elsewhere)
+        .arg(project.dir.join("app.publish.toml"))
+        .args(command.get_args().skip(1))
+        .env_clear()
+        .envs(command.get_envs().filter_map(|(k, v)| Some((k, v?))))
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", std::env::var_os("HOME").unwrap_or_default());
+    let output = run(&mut absolute);
+    assert_eq!(events(&output)[0].pubkey.to_string(), pubkey(KEY_C));
+}
+
+/// A missing key-file is an error that names the path.
+#[test]
+fn a_missing_key_file_names_its_path() {
+    let project = Project::new("nokey", "", "key-file = \"missing.key\"");
+    let output = project.command(&OFFLINE).output().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing.key"), "{stderr}");
+}
+
 /// Outside CI, a first publish needs no key: one is generated, and
 /// stderr hands it over.
 #[test]
@@ -269,7 +302,10 @@ fn a_local_publish_works_without_a_key() {
 }
 
 #[test]
-fn environment_and_tag_overrides_still_apply() {
+/// The environment overrides reach the events and the prepared file.
+/// `--tag` and `--relays` only act when pushing and publishing; here
+/// they are checked to still parse beside the offline flags.
+fn environment_overrides_apply_and_push_flags_still_parse() {
     let project = Project::new("env", "channel = \"beta\"", "tag = \"nightly\"");
     let mut args = OFFLINE.to_vec();
     args.extend([
@@ -431,7 +467,11 @@ fn explicit_http_registries_keep_working() {
     ] {
         let args = ["--registry", registry, "--skip-push", "--skip-relays"];
         let output = run(project.command(&args).env("ORCHARD_NSEC", KEY_A));
-        for asset in of_kind(&events(&output), 3063) {
+        let events = events(&output);
+        let assets = of_kind(&events, 3063);
+        // an empty set would pass the loop below without checking a thing
+        assert!(!assets.is_empty(), "no asset events for {registry}");
+        for asset in assets {
             assert!(values(asset, "url")[0].starts_with(base));
         }
     }

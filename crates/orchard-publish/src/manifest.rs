@@ -179,6 +179,15 @@ pub fn load(path: &Path) -> Result<Manifest> {
         );
     }
     manifest.artifact.tree = base.join(&manifest.artifact.tree);
+    // the key file resolves like the tree and the description: against
+    // the manifest's directory, not wherever the command runs
+    if let Some(key_file) = manifest
+        .publish
+        .as_mut()
+        .and_then(|publish| publish.key_file.as_mut())
+    {
+        *key_file = base.join(&*key_file);
+    }
     Ok(manifest)
 }
 

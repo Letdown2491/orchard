@@ -84,6 +84,11 @@ fn parse_args() -> Result<Args> {
             "--upload-only requires --registry and cannot use --skip-push or write a repository proof"
         );
     }
+    if args.prove && args.skip_relays {
+        bail!(
+            "--prove writes the proof for the events this run publishes, so it can't be combined with --skip-relays"
+        );
+    }
     if !args.assets.is_empty() && (args.arch.is_some() || args.manifest_url.is_some()) {
         bail!("--asset uses its recorded architecture and URL; build flags cannot override them");
     }
@@ -240,7 +245,12 @@ fn run() -> Result<()> {
     let keys = match args.nsec.or_else(|| std::env::var("ORCHARD_NSEC").ok()) {
         Some(raw) => Keys::parse(raw.trim())?,
         None => match manifest.publish.as_ref().and_then(|p| p.key_file.as_ref()) {
-            Some(path) => Keys::parse(std::fs::read_to_string(path)?.trim())?,
+            Some(path) => Keys::parse(
+                std::fs::read_to_string(path)
+                    .with_context(|| format!("reading key-file {}", path.display()))?
+                    .trim(),
+            )
+            .with_context(|| format!("parsing key-file {}", path.display()))?,
             None => {
                 let generated = Keys::generate();
                 eprintln!(

@@ -142,7 +142,7 @@ relays = ["wss://relay.orchard.rocks", "wss://relay.primal.net", "wss://nos.lol"
 tag = "latest"                          # OCI tag for the manifest push
 author-name = "Your Name"               # optional; signs a Nostr profile (kind 0)
 nip05 = "you@yourdomain.example"        # optional; the verified-address claim
-# key-file = "./publisher.key"          # optional; ORCHARD_NSEC beats it
+# key-file = "./publisher.key"          # optional, relative to this manifest; ORCHARD_NSEC beats it
 ```
 
 Field notes:
