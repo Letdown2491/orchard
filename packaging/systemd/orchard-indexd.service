@@ -18,6 +18,9 @@
 #   starts, or Caddy downgrades the host to HTTP-only until reloaded.
 # - On a small box (1 GB RAM), add a 1 GB swapfile; indexd idles at
 #   ~15 MB RSS but a first-sync burst is worth insuring against.
+# - The event cache lives in the unit's state directory (%S/orchard,
+#   ~/.local/state/orchard for a user unit): ProtectHome=read-only
+#   would refuse the default ~/.local/share path.
 #
 # Unit file install (user):
 #   mkdir -p ~/.config/systemd/user
@@ -37,6 +40,11 @@ Environment=ORCHARD_RELAYS=wss://relay.example.com
 # https:// host) that /index/static names as Registry. Leave unset for
 # a loopback-only daemon serving the local client.
 #Environment=ORCHARD_PUBLIC_URL=https://index.example.com
+# The event cache: indexd writes $XDG_DATA_HOME/orchard/nostr-events.json,
+# so point XDG_DATA_HOME at the state directory systemd keeps writable.
+StateDirectory=orchard
+Environment=XDG_DATA_HOME=%S
+ReadWritePaths=%S/orchard
 Restart=on-failure
 RestartSec=5s
 # A local daemon carries no secrets; harden anyway.

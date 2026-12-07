@@ -1460,11 +1460,22 @@ fn spawn_cache_writer(path: Option<std::path::PathBuf>, feed: Arc<Mutex<orchard_
     /// How long a dirty feed may go unwritten even without a quiet
     /// gap: a crash must not cost more than this much sync.
     const MAX_STALE_MS: u64 = 30_000;
+    /// The longest wait between attempts after failed writes.
+    const MAX_BACKOFF_SECS: u64 = 300;
     if std::thread::Builder::new()
         .name("nostr-cache".into())
         .spawn(move || {
+            // after a failed write the next attempt waits, doubling up
+            // to five minutes: each attempt serializes the whole feed
+            // under its lock, and a path that can't be written (a
+            // read-only home under systemd) won't heal in a second
+            let mut failures: u32 = 0;
+            let mut next_try = std::time::Instant::now();
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
+                if std::time::Instant::now() < next_try {
+                    continue;
+                }
                 // the peek is one uncontended lock and two atomic
                 // loads: no serialization, until a write is due
                 let (last_change, dirty_since) = feed
@@ -1505,10 +1516,18 @@ fn spawn_cache_writer(path: Option<std::path::PathBuf>, feed: Arc<Mutex<orchard_
                         .and_then(|bytes| std::fs::write(&tmp, bytes).ok())
                         .and_then(|_| std::fs::rename(&tmp, &path).ok());
                     if written.is_none() {
-                        eprintln!("nostr cache: write failed; the next tick retries");
+                        failures = failures.saturating_add(1);
+                        let wait = 2u64.saturating_pow(failures).min(MAX_BACKOFF_SECS);
+                        next_try = std::time::Instant::now() + std::time::Duration::from_secs(wait);
+                        eprintln!(
+                            "nostr cache: writing {} failed; retrying in {wait}s",
+                            path.display()
+                        );
                         feed.lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
                             .mark_dirty();
+                    } else {
+                        failures = 0;
                     }
                 });
             }
