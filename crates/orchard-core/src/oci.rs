@@ -664,7 +664,12 @@ impl<'a> RegistryFetch<'a> {
                     && let Some(challenge) = response.header("www-authenticate")
                 {
                     let client = format!("orchard/{}", env!("CARGO_PKG_VERSION"));
-                    self.token = Some(token_from_challenge(challenge, self.repository, &client)?);
+                    self.token = Some(token_from_challenge(
+                        self.agent,
+                        challenge,
+                        self.repository,
+                        &client,
+                    )?);
                     return self
                         .send(url, self.token.as_deref())
                         .map_err(|err| anyhow!("GET {url} after token: {err}"));
@@ -713,17 +718,36 @@ fn read_body(reader: impl std::io::Read, url: &str) -> Result<Vec<u8>> {
 /// token endpoint takes query params and answers JSON with `token` or
 /// `access_token`; values are percent-encoded so hosts and repo names
 /// with unusual characters survive.
-pub fn token_from_challenge(challenge: &str, repository: &str, client_id: &str) -> Result<String> {
+///
+/// The request goes through the caller's agent, so a proxy's address
+/// policy covers the realm too, and the response is read through a
+/// cap: the realm is named by a registry a publisher chose, and a
+/// token is a few KiB.
+pub fn token_from_challenge(
+    agent: &ureq::Agent,
+    challenge: &str,
+    repository: &str,
+    client_id: &str,
+) -> Result<String> {
+    use std::io::Read as _;
+    const TOKEN_RESPONSE_CAP: u64 = 64 * 1024;
     let (realm, token_url) = token_endpoint(challenge, repository, client_id)?;
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(30))
-        .build();
     let response = agent
         .get(&token_url)
         .set("Accept", "application/json")
+        .timeout(std::time::Duration::from_secs(30))
         .call()
         .with_context(|| format!("GET token endpoint {realm}"))?;
-    let record: serde_json::Value = serde_json::from_reader(response.into_reader())
+    let mut body = Vec::new();
+    response
+        .into_reader()
+        .take(TOKEN_RESPONSE_CAP + 1)
+        .read_to_end(&mut body)
+        .with_context(|| format!("reading token response from {realm}"))?;
+    if body.len() as u64 > TOKEN_RESPONSE_CAP {
+        bail!("token response from {realm} is larger than {TOKEN_RESPONSE_CAP} bytes");
+    }
+    let record: serde_json::Value = serde_json::from_slice(&body)
         .with_context(|| format!("parsing token response from {realm}"))?;
     let token = record
         .get("token")
@@ -758,11 +782,100 @@ pub fn fetchable_url(url: &str) -> bool {
         Some(rest) => rest.split(']').next().unwrap_or(rest),
         None => authority.split(':').next().unwrap_or(authority),
     };
-    let loopback = host == "localhost" || host == "::1" || host.starts_with("127.");
+    // a parsed address, not a prefix: `127.evil.example` is a DNS name
+    let loopback = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
     match scheme {
         "http" => loopback,
         "https" => true,
         _ => false,
+    }
+}
+
+/// Whether `url`'s host is loopback (`localhost` or a loopback
+/// address): a local indexd, whose proxy may reach the dev registry.
+pub fn is_loopback_url(url: &str) -> bool {
+    url.split_once("://").is_some_and(|(_, rest)| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let authority = authority
+            .rsplit_once('@')
+            .map(|(_, a)| a)
+            .unwrap_or(authority);
+        let host = match authority.strip_prefix('[') {
+            Some(rest) => rest.split(']').next().unwrap_or(rest),
+            None => authority.split(':').next().unwrap_or(authority),
+        };
+        host == "localhost"
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
+/// Whether an address is reachable on the public internet: not
+/// loopback, private, link-local (cloud metadata lives there), shared
+/// (CGNAT), unspecified, broadcast, multicast or documentation space.
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || a == 0
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && b == 0 && v4.octets()[2] == 0)
+                || a >= 240)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+                || first == 0x2001 && v6.segments()[1] == 0x0db8)
+        }
+    }
+}
+
+/// A resolver that hands ureq only addresses this process may reach
+/// on another party's behalf. It runs at connect time, so it covers
+/// every hop of a redirect chain and every DNS answer, which a check
+/// on the first URL's text cannot: a publisher's registry can answer
+/// 302 to a metadata service, and any name can resolve to 10.0.0.1.
+#[derive(Debug, Clone, Copy)]
+pub struct PublicResolver {
+    /// Loopback stays reachable for a local indexd (the dev registry).
+    pub allow_loopback: bool,
+}
+
+impl ureq::Resolver for PublicResolver {
+    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+        use std::net::ToSocketAddrs as _;
+        let addrs: Vec<std::net::SocketAddr> = netloc
+            .to_socket_addrs()?
+            .filter(|addr| {
+                is_public_ip(addr.ip()) || (self.allow_loopback && addr.ip().is_loopback())
+            })
+            .collect();
+        if addrs.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{netloc} resolves only to addresses this service will not reach"),
+            ));
+        }
+        Ok(addrs)
     }
 }
 
@@ -1067,6 +1180,8 @@ mod tests {
             "http://127.0.0.1:5000/v2/name/manifests/sha256:00"
         ));
         assert!(fetchable_url("http://localhost:9999/v2/name"));
+        assert!(!fetchable_url("http://127.evil.example/v2/name"));
+        assert!(fetchable_url("http://[::1]:5000/v2/name"));
         assert!(!fetchable_url("http://169.254.169.254/latest/meta-data"));
         assert!(!fetchable_url(
             "http://10.0.0.4/v2/name/manifests/sha256:00"
@@ -1075,6 +1190,59 @@ mod tests {
         // no scheme, no fetch
         assert!(!fetchable_url("file:///etc/passwd"));
         assert!(!fetchable_url("ghcr.io/v2/name"));
+    }
+
+    #[test]
+    fn public_addresses_only() {
+        use std::net::IpAddr;
+        for ip in ["140.82.112.33", "2606:4700::6810:84e5"] {
+            assert!(is_public_ip(ip.parse::<IpAddr>().unwrap()), "{ip}");
+        }
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "::1",
+            "fc00::1",
+            "fd12::1",
+            "fe80::1",
+            "::ffff:169.254.169.254",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(!is_public_ip(ip.parse::<IpAddr>().unwrap()), "{ip}");
+        }
+    }
+
+    #[test]
+    fn the_resolver_refuses_private_targets() {
+        use ureq::Resolver as _;
+        let public_only = PublicResolver {
+            allow_loopback: false,
+        };
+        assert!(public_only.resolve("127.0.0.1:80").is_err());
+        assert!(public_only.resolve("169.254.169.254:80").is_err());
+        assert!(public_only.resolve("localhost:80").is_err());
+        let local = PublicResolver {
+            allow_loopback: true,
+        };
+        assert!(local.resolve("127.0.0.1:5000").is_ok());
+        assert!(local.resolve("10.0.0.1:5000").is_err());
+    }
+
+    #[test]
+    fn loopback_urls() {
+        assert!(is_loopback_url("http://127.0.0.1:7780"));
+        assert!(is_loopback_url("http://localhost:7780/"));
+        assert!(is_loopback_url("http://[::1]:7780"));
+        assert!(!is_loopback_url("https://apps.orchard.rocks"));
+        assert!(!is_loopback_url("http://0.0.0.0:7780"));
+        assert!(!is_loopback_url("http://127.evil.example"));
     }
 
     #[test]

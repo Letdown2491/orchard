@@ -1049,6 +1049,28 @@ async fn v2_proxy(
     let Some(url) = upstream else {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     };
+    // every proxied request holds a thread and an upstream connection
+    // for as long as the body takes: a cap, answered with a 503 that
+    // says when to come back, keeps slow or parallel clients from
+    // exhausting a hosted daemon
+    let Ok(permit) = proxy_slots().clone().try_acquire_owned() else {
+        let mut response = (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "the registry proxy is busy; retry shortly\n",
+        )
+            .into_response();
+        response.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static("5"),
+        );
+        return response;
+    };
+    // a local indexd (the GUI's, or a dev box) may reach the loopback
+    // dev registry; a hosted one reaches public addresses only
+    let local = state
+        .public_url
+        .as_deref()
+        .is_none_or(orchard_core::oci::is_loopback_url);
     let repository = rest
         .trim_start_matches("/v2/")
         .split("/manifests/")
@@ -1068,7 +1090,8 @@ async fn v2_proxy(
     let (head_tx, head_rx) = tokio::sync::oneshot::channel::<Result<String, ProxyFailure>>();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(8);
     std::thread::spawn(move || {
-        let agent = upstream_agent();
+        let _permit = permit;
+        let agent = upstream_agent(local);
         let response = match if url.contains("/manifests/") {
             // registries reject a manifest GET whose Accept names no
             // manifest media type (distribution 3.x 404s it)
@@ -1091,6 +1114,7 @@ async fn v2_proxy(
                     return;
                 };
                 let token = match orchard_core::oci::token_from_challenge(
+                    &agent,
                     challenge,
                     &repository,
                     "orchard-indexd",
@@ -1201,16 +1225,34 @@ async fn v2_proxy(
 /// request. The connect timeout is tight; the overall timeout is
 /// generous because a blob is hundreds of MB and a slow link is not an
 /// error (the reader thread exits on client disconnect regardless).
-fn upstream_agent() -> ureq::Agent {
-    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-    AGENT
-        .get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .timeout_connect(std::time::Duration::from_secs(10))
-                .timeout(std::time::Duration::from_secs(30 * 60))
-                .build()
-        })
-        .clone()
+///
+/// Every connection goes through [`orchard_core::oci::PublicResolver`],
+/// which checks each resolved address at connect time: redirects and
+/// DNS answers included, since the URL is a publisher's choice.
+/// `local` keeps loopback reachable for the dev registry.
+fn upstream_agent(local: bool) -> ureq::Agent {
+    static LOCAL: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    static HOSTED: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let cell = if local { &LOCAL } else { &HOSTED };
+    cell.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30 * 60))
+            .resolver(orchard_core::oci::PublicResolver {
+                allow_loopback: local,
+            })
+            .build()
+    })
+    .clone()
+}
+
+/// How many proxied requests may run at once.
+const PROXY_SLOTS: usize = 32;
+
+fn proxy_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
+    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(PROXY_SLOTS)))
 }
 
 /// Clear absorbed events: the feed refills from the relays on their
