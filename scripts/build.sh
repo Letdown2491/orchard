@@ -7,6 +7,7 @@
 #   ./scripts/build.sh check
 #   ./scripts/build.sh test --workspace
 #   ./scripts/build.sh build --release
+#   ./scripts/build.sh exec <command>   # any command in the container
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,5 +28,9 @@ podman run --rm \
         sh -s -- -y --profile minimal --default-toolchain none
     fi
     export PATH=/root/.cargo/bin:$PATH
+    if [ "$1" = exec ]; then
+      shift
+      exec "$@"
+    fi
     cargo "$@"
   ' _ "$@"

@@ -28,5 +28,9 @@ jobs:
       - name: Lint
         run: ./scripts/build.sh clippy --locked --workspace --all-targets -- -D warnings
 
+      # the shipped notices must match Cargo.lock
+      - name: Licence notices
+        run: ./scripts/build.sh exec python3 scripts/third-party-licenses.py --check
+
       - name: Test
         run: ./scripts/build.sh test --locked --workspace --all-targets

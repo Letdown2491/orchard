@@ -32,6 +32,8 @@ assets = [
     ["../../packaging/rocks.orchard.Orchard.metainfo.xml", "usr/share/metainfo/", "644"],
     ["../../assets/orchard-512.png", "usr/share/icons/hicolor/512x512/apps/rocks.orchard.Orchard.png", "644"],
     ["../../assets/orchard-128.png", "usr/share/icons/hicolor/128x128/apps/rocks.orchard.Orchard.png", "644"],
+    # the notices of every crate the binary links (scripts/third-party-licenses.py)
+    ["../../THIRD-PARTY-LICENSES.txt", "usr/share/doc/orchard/", "644"],
 ]
 conflicts = "rocks.orchard.Orchard"
 provides = "rocks.orchard.Orchard"
@@ -50,6 +52,8 @@ assets = [
     { source = "packaging/rocks.orchard.Orchard.metainfo.xml", dest = "/usr/share/metainfo/rocks.orchard.Orchard.metainfo.xml", mode = "644" },
     { source = "assets/orchard-512.png", dest = "/usr/share/icons/hicolor/512x512/apps/rocks.orchard.Orchard.png", mode = "644" },
     { source = "assets/orchard-128.png", dest = "/usr/share/icons/hicolor/128x128/apps/rocks.orchard.Orchard.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/orchard/LICENSE", mode = "644" },
+    { source = "THIRD-PARTY-LICENSES.txt", dest = "/usr/share/licenses/orchard/THIRD-PARTY-LICENSES.txt", mode = "644" },
 ]
 # The dlopened set (strace, 2026-11-20): weak deps in practice, but the
 # app cannot render without wayland-client, and vulkan is the GL

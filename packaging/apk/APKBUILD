@@ -59,4 +59,8 @@ package() {
 		"$pkgdir"/usr/share/icons/hicolor/512x512/apps/rocks.orchard.Orchard.png
 	install -Dm644 assets/orchard-128.png \
 		"$pkgdir"/usr/share/icons/hicolor/128x128/apps/rocks.orchard.Orchard.png
+	install -Dm644 LICENSE \
+		"$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+	install -Dm644 THIRD-PARTY-LICENSES.txt \
+		"$pkgdir"/usr/share/licenses/$pkgname/THIRD-PARTY-LICENSES.txt
 }
