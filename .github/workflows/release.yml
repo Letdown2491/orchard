@@ -248,6 +248,6 @@ jobs:
             $0 ~ "^## v" ver " \\(" {on=1; next}
             /^## v/ && on {exit}
             on {print}
-          ' CHANGELOG.md) > /tmp/opencode-notes.md
-          [ -s /tmp/opencode-notes.md ] || { echo "no CHANGELOG section for v$tag" >&2; exit 1; }
-          gh release edit "$GITHUB_REF_NAME" --notes-file /tmp/opencode-notes.md -R "$GITHUB_REPOSITORY"
+          ' CHANGELOG.md) > "$RUNNER_TEMP/orchard-notes.md"
+          [ -s "$RUNNER_TEMP/orchard-notes.md" ] || { echo "no CHANGELOG section for v$tag" >&2; exit 1; }
+          gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/orchard-notes.md" -R "$GITHUB_REPOSITORY"

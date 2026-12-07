@@ -37,9 +37,9 @@ client, not a gatekeeper.**
 | Trust grouping | Flathub listings group by the developer claim (navigation); Orchard listings group by publisher key only |
 | Trust scoring | No reputation scores, no WoT-as-a-service: trust renders as facts qualified by the personal graph, never as computed judgments |
 | Provenance | Cosign dropped: the Nostr signature binds publisher identity to the pinned digest; a second signature chain adds a trust source without adding trust |
-| CLI surface | One multiplexed `orchard` binary: bare invocation opens the GUI, subcommands run headless (`search`, `info`, `install`, `update`, `remove`, `list`, `relays`); parsed with clap (new dependency, the `orchard` binary only) |
-| CLI confirmations | The CLI prints the same disclosure as the modal and prompts y/N on a TTY; a piped run refuses to proceed without an explicit `--yes` |
-| CLI catalog | The CLI reuses a running client's indexd on `127.0.0.1:7780` when it answers, otherwise boots an ephemeral in-process instance for the invocation |
+| CLI surface | Planned (M8, issue #37; not built yet). One multiplexed `orchard` binary: bare invocation opens the GUI, subcommands run headless (`search`, `info`, `install`, `update`, `remove`, `list`, `relays`); parsed with clap (new dependency, the `orchard` binary only) |
+| CLI confirmations | Planned (M8). The CLI prints the same disclosure as the modal and prompts y/N on a TTY; a piped run refuses to proceed without an explicit `--yes` |
+| CLI catalog | Planned (M8). The CLI reuses a running client's indexd on `127.0.0.1:7780` when it answers, otherwise boots an ephemeral in-process instance for the invocation |
 | Release channels | A release channel names its flatpak branch: `stable` and `main` (and no channel) mean the stable branch, any other name deploys at its own branch. The publisher bakes the branch into the ref label and hard-fails when branch and channel disagree; the client projects one pick per channel, flags non-stable rows, and installs parallel per-branch deployments (update matching is same-branch only) |
 
 ## What each project contributes
@@ -375,7 +375,7 @@ sandbox; bump the pin with the runtime the publish manifest targets, and wipe
 | M4 | Permissions viewer (built, reads the real sandbox from the artifact); `orchard://` scheme handler | done |
 | M5 | Publish CLI: manifest → build → push → sign → events, proven live against a TLS registry | done |
 | M6 | Reviews, review trust, circle + two-hop graph, self-distribution (Orchard publishes itself through the ordinary path), rendezvous topology | code complete 2026-10-11 |
-| M7 | The public loop: tags ship through CI to ghcr, install and update through the GUI | v0.1.0 through v0.5.1 shipped; the 0.3.0 to 0.4.0 self-update proven live 2026-11-04 |
+| M7 | The public loop: tags ship through CI to ghcr, install and update through the GUI | v0.1.0 through v0.5.4 shipped; the 0.3.0 to 0.4.0 self-update proven live 2026-11-04 |
 | M8 | Headless CLI on the multiplexed binary: job engine extraction, search/info/install/update/remove/list, relays | design agreed 2026-10-21 |
 
 **M7 open items:**

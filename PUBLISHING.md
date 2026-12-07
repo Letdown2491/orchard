@@ -394,13 +394,13 @@ on:
 
 jobs:
   publish:
-    uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.1
+    uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.5
     with:
       manifest-path: app.publish.toml
       matrix: '{"include":[{"arch":"linux-x86_64","runner":"ubuntu-latest"}]}'
       registry: ghcr.io/owner/myapp
       # Pin the Orchard ref the publisher builds from: bump deliberately.
-      orchard-ref: v0.5.1
+      orchard-ref: v0.5.5
     secrets:
       ORCHARD_NSEC: ${{ secrets.ORCHARD_NSEC }}
 ```
@@ -409,9 +409,7 @@ The workflow builds `orchard-publish` from the pinned ref (pure Rust,
 a bare runner), pushes the artifact, attaches the oci-archive to the
 release (with a minisign signature when you add a MINISIGN_SECRET_KEY
 secret), and signs the NIP-82 events to the manifest's relays. One
-shape rule: a `uses:` job cannot carry `run:` steps, so the app tree
-must be committed (a script or static app) or assembled by an earlier
-job that `needs:` this one, with the tree handed over as an artifact.
+shape rule: a `uses:` job cannot carry `run:` steps, and the workflow checks out your repository at the tag with no step that receives files from another job, so the app tree must be committed to the repository (a script, a static app, or a build output you commit). An app that needs a build step publishes with `orchard-publish` directly in its own workflow, as `self-publish.yml` does for Orchard.
 The afternoon target: copy `templates/example-app/`, set two fields,
 push a tag.
 
@@ -734,13 +732,15 @@ order; the sequence that works:
    `Cargo.toml` (all crates inherit; the six `orchard*` entries in
    `Cargo.lock` move with it). The release CI refuses a tag that
    disagrees with the workspace version.
-3. Commit, push `main`, then tag and push the tag: `release.yml`
+3. Bump the caller pins to the new tag: the `@vX.Y.Z` and `orchard-ref` in this guide's caller example, in `templates/example-app/caller-workflow.yml`, and in the usage comment at the top of `.github/workflows/orchard-publish.yml`. Publishers copy these, so a stale pin keeps them on an old publisher.
+4. Run the gates in the container (`./scripts/build.sh fmt --all --check`, `./scripts/build.sh clippy --locked --workspace --all-targets -- -D warnings`, `./scripts/build.sh test --workspace --locked --all-targets`), then build the oci-archive and test it as a `flatpak install --user`.
+5. Commit, push `main`, then tag and push the tag: `release.yml`
    (native packages) and `self-publish.yml` (oci-archive, ghcr, NIP-82
    events) fire together. The tag freezes the manifest; edits after
    tagging do not publish (that is why 0.5.1 exists).
-4. Watch both runs; on green, verify like a client:
+6. Watch both runs; on green, verify like a client:
    `minisign -Vm <archive> -p packaging/minisign.pub`, the relay acks
-   in the publish job's log, then the update through the GUI.
+   in the publish job's log, then the update through the GUI, then the hosted remote like a stranger would: `flatpak remote-add --user --if-not-exists orchard-rocks oci+https://apps.orchard.rocks`, install an app from it, and update one.
 
 Two gotchas that have both already cost a release attempt:
 

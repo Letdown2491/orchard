@@ -14,7 +14,7 @@
 #
 #   jobs:
 #     publish:
-#       uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.0
+#       uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.5
 #       with:
 #         manifest-path: app.publish.toml
 #         matrix: '{"include":[{"arch":"linux-x86_64","runner":"ubuntu-latest"}]}'
@@ -67,7 +67,7 @@ on:
         default: true
     secrets:
       ORCHARD_NSEC:
-        description: The publisher identity's secret key (nsec hex)
+        description: The publisher identity's secret key, nsec or hex
         required: true
       MINISIGN_SECRET_KEY:
         description: Optional minisign key (issue #8): the release's oci-archive wears a .minisig
@@ -137,14 +137,19 @@ jobs:
           # (a digest-pinned docker:// one-liner cannot work: flatpak's
           # image fetch never authenticates, token registries always
           # challenge).
-          asset="dist/asset-${{ matrix.arch }}"
           # exactly one archive is expected; two would mean a stale
           # dist and the release would carry the wrong one
           shopt -s nullglob
           tgzs=(dist/*.oci.tgz)
           [[ ${#tgzs[@]} -eq 1 ]] || { echo "expected exactly one oci.tgz in dist/, found ${#tgzs[@]}" >&2; exit 1; }
           tgz="${tgzs[0]}"
-          gh release create "$GITHUB_REF_NAME" --generate-notes -R "$GITHUB_REPOSITORY" || true
+          # create the release unless it exists; when the create loses
+          # a race to another arch's job, the second view finds that
+          # job's release, and a real failure (auth, permissions) fails
+          # all three and stops here
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --generate-notes -R "$GITHUB_REPOSITORY" ||
+            gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$GITHUB_REF_NAME" "$tgz" -R "$GITHUB_REPOSITORY" --clobber
 
       - name: Sign the artifact (minisign)

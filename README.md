@@ -68,20 +68,7 @@ away, pinned to the exact bytes it signed:
     curl -LO https://github.com/Letdown2491/orchard/releases/latest/download/orchard-linux-x86_64.oci.tgz
     flatpak install --user -y oci-archive:orchard-linux-x86_64.oci.tgz
 
-(On an aarch64 machine, use `orchard-linux-aarch64.oci.tgz`; the two
-arches are separate artifacts.) The archive is the same artifact the
-release signed, so the bytes are the pin. Not a `docker://ghcr.io`
-one-liner because that cannot work: flatpak's image fetch never
-authenticates, and ghcr always challenges (see DESIGN.md); the Orchard
-client sidesteps this by downloading the verified artifact itself and
-installing from the local layout. The install is per-user (flatpak's
-system-scope image install is broken; see DESIGN.md), so no polkit
-password appears. Native packages (deb, rpm, Alpine apk, Arch pkg, for
-both arches) are on the releases page too, each wearing the same
-minisign signature. Updates after that first install run through the
-client's own registered remote (below): `flatpak update` sees Orchard's
-releases the way it sees any remote's, and the GUI offers them the
-ordinary way.
+(On an aarch64 machine, use `orchard-linux-aarch64.oci.tgz`; the two arches are separate artifacts.) The archive is the same artifact the release signed, so the bytes are the pin. Not a `docker://ghcr.io` one-liner because that cannot work: flatpak's image fetch never authenticates, and ghcr always challenges (see DESIGN.md); the Orchard client sidesteps this by downloading the verified artifact itself and installing from the local layout. The install is per-user (flatpak's system-scope image install is broken; see DESIGN.md), so no polkit password appears. Native packages (deb, rpm and Alpine apk for both arches, and an Arch pkg for x86_64) are on the releases page too, each wearing the same minisign signature. Updates after that first install run through the client's own registered remote (below): `flatpak update` sees Orchard's releases the way it sees any remote's, and the GUI offers them the ordinary way.
 
 Verify the first copy before installing it: every release artifact
 wears a minisign signature whose public half is committed in this repo
@@ -175,8 +162,7 @@ use the systemd unit in `packaging/systemd/orchard-indexd.service`.
 - `crates/orchard`: the GPUI client.
 - `crates/orchard-publish`: the publisher CLI (`PUBLISHING.md`).
 - `demo/`: a demo app tree and manifest for the local fixture.
-- `self/`: Orchard publishing itself (manifest, app tree, assemble
-  script), and its CI workflow.
+- `self/`: Orchard publishing itself (manifest, app tree, assemble script); the workflow that runs it is `.github/workflows/self-publish.yml`.
 - `relay/`: the operator kit for running a kind-restricted Orchard
   relay (config verified against nostr-rs-relay 0.10.0, verification
   probe, deployment notes).
@@ -192,11 +178,7 @@ use the systemd unit in `packaging/systemd/orchard-indexd.service`.
 - `AGENTS.md`: container build rules and the sharp edges of building on
   an atomic host.
 
-## License
-
-MIT, see `LICENSE`.
-
-### Hello publication smoke test
+## Hello publication smoke test
 
 The **Hello multi-architecture smoke** Actions workflow runs on pull requests
 and can be dispatched manually. Native x86_64 and aarch64 jobs prepare Hello
@@ -210,3 +192,7 @@ Layouts and signed events cross job boundaries as artifacts; loopback services
 are recreated on each runner. The workflow uses a public fixture key and no
 repository secrets, production relay, GHCR package, release tag or proof update.
 It tests CLI installation on both architectures, not graphical UI interaction.
+
+## License
+
+MIT, see `LICENSE`.
