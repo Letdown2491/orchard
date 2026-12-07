@@ -474,7 +474,12 @@ impl Feed {
     }
 
     fn absorb_app(&mut self, event: Event, parts: Parts) -> Result<bool> {
-        let Some(app_id) = parts.tag("d") else {
+        // the id becomes a ref, a command argument and a cache path:
+        // anything outside flatpak's grammar is refused here
+        let Some(app_id) = parts
+            .tag("d")
+            .filter(|id| orchard_core::is_valid_app_id(id))
+        else {
             return Ok(false);
         };
         // Only flatpak platforms are catalogable: Zapstore android events
@@ -521,7 +526,10 @@ impl Feed {
     }
 
     fn absorb_migration(&mut self, event: Event, parts: Parts) -> Result<bool> {
-        let Some(app_id) = parts.tag("d") else {
+        let Some(app_id) = parts
+            .tag("d")
+            .filter(|id| orchard_core::is_valid_app_id(id))
+        else {
             return Ok(false);
         };
         let key = (app_id, parts.pubkey.clone());
@@ -567,7 +575,10 @@ impl Feed {
             ),
             _ => return Ok(false),
         };
-        if app_id.is_empty() || version.is_empty() || platform.as_deref() == Some("") {
+        if !orchard_core::is_valid_app_id(&app_id)
+            || version.is_empty()
+            || platform.as_deref() == Some("")
+        {
             return Ok(false);
         }
         // the i tag must agree with the d tag's app id when present

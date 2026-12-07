@@ -156,10 +156,7 @@ pub fn image_cache_bytes() -> u64 {
 /// directory itself appears by rename when a download completes, so
 /// an existing directory is always a complete one.
 pub fn artifact_dir(app_id: &str, digest: &str) -> PathBuf {
-    let dir = root()
-        .join("artifacts")
-        .join(app_id)
-        .join(digest.trim_start_matches("sha256:"));
+    let dir = app_artifacts(app_id).join(digest_component(digest));
     if let Some(parent) = dir.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -171,9 +168,35 @@ pub fn artifact_dir(app_id: &str, digest: &str) -> PathBuf {
 /// identical: content-addressed by the pinned sha256, rename-in on
 /// completion, rebuilt by re-download when absent.
 pub fn artifact_file(app_id: &str, digest: &str) -> PathBuf {
-    let dir = root().join("artifacts").join(app_id);
+    let dir = app_artifacts(app_id);
     let _ = std::fs::create_dir_all(&dir);
-    dir.join(format!("{}.flatpak", digest.trim_start_matches("sha256:")))
+    dir.join(format!("{}.flatpak", digest_component(digest)))
+}
+
+/// An app's artifacts directory. The id arrives from relay events and
+/// is validated there, but it is joined into a path that the prune
+/// and drop below delete under, so the grammar is checked again here:
+/// an id outside it (`..`, an absolute path) gets a fixed quarantine
+/// directory instead of leaving the cache.
+fn app_artifacts(app_id: &str) -> PathBuf {
+    let artifacts = root().join("artifacts");
+    if orchard_core::is_valid_app_id(app_id) {
+        artifacts.join(app_id)
+    } else {
+        artifacts.join("_invalid")
+    }
+}
+
+/// The digest's path component: the bare hex when it is a sha256,
+/// else a hash of whatever arrived (never the string itself, which
+/// came from a relay event).
+fn digest_component(digest: &str) -> String {
+    let hex = digest.trim_start_matches("sha256:");
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        hex.to_ascii_lowercase()
+    } else {
+        format!("unpinned-{:016x}", fnv1a(digest))
+    }
 }
 
 /// Drop every artifact entry for an app id except the newest (by
@@ -183,7 +206,10 @@ pub fn artifact_file(app_id: &str, digest: &str) -> PathBuf {
 /// is the one the deployment came from. Layouts are directories,
 /// bundles are files; both go.
 pub fn prune_old_artifacts(app_id: &str) {
-    let dir = root().join("artifacts").join(app_id);
+    if !orchard_core::is_valid_app_id(app_id) {
+        return;
+    }
+    let dir = app_artifacts(app_id);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
@@ -215,7 +241,10 @@ pub fn prune_old_artifacts(app_id: &str) {
 /// Drop every artifact layout for an app id: the app was uninstalled,
 /// so none of them can serve a deploy until it is downloaded again.
 pub fn drop_artifacts(app_id: &str) {
-    let _ = std::fs::remove_dir_all(root().join("artifacts").join(app_id));
+    if !orchard_core::is_valid_app_id(app_id) {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(app_artifacts(app_id));
 }
 
 /// Delete every cached image. The directory is rebuilt lazily on the
@@ -243,4 +272,32 @@ fn dir_bytes(dir: &PathBuf) -> u64 {
                 .sum()
         })
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artifact_paths_never_leave_the_artifacts_root() {
+        let artifacts = root().join("artifacts");
+        for id in [
+            "../../../Documents",
+            "/home/user/.config",
+            "com.example/../..",
+        ] {
+            let dir = app_artifacts(id);
+            assert_eq!(dir, artifacts.join("_invalid"), "{id}");
+        }
+        let digest = "sha256:../../../etc";
+        let file = app_artifacts("org.example.App").join(digest_component(digest));
+        assert!(file.starts_with(artifacts.join("org.example.App")));
+        assert!(!file.to_string_lossy().contains(".."));
+    }
+
+    #[test]
+    fn a_real_digest_keeps_its_hex() {
+        let hex = "a".repeat(64);
+        assert_eq!(digest_component(&format!("sha256:{hex}")), hex);
+    }
 }

@@ -1137,6 +1137,13 @@ impl StoreRoot {
     /// read earlier in the session (from the artifact) is transplanted:
     /// that fetch already happened and the pin has not moved.
     fn apply_orchard_apps(&mut self, incoming: Vec<StoreApp>, cx: &mut Context<Self>) {
+        // the id becomes a ref, a command argument and a cache path;
+        // indexd refuses bad ids at absorb, and a seed catalog file
+        // is checked here too
+        let incoming: Vec<StoreApp> = incoming
+            .into_iter()
+            .filter(|app| orchard_core::is_valid_app_id(&app.app_id))
+            .collect();
         let before = catalog_fingerprint(
             self.apps
                 .iter()

@@ -6,6 +6,7 @@
 //! ([`permissions`]).
 
 pub mod appstream;
+pub mod ids;
 pub mod model;
 pub mod oci;
 pub mod oci_asset;
@@ -14,6 +15,7 @@ pub mod proof;
 pub mod settings;
 
 pub use appstream::*;
+pub use ids::is_valid_app_id;
 pub use model::*;
 pub use oci::*;
 pub use permissions::*;
