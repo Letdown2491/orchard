@@ -17,6 +17,7 @@ mod ui;
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
 use crate::store::{INDEXD_PORT, StoreRoot};
+use orchard_flatpak::OutputWithin as _;
 
 /// Where indexd listens inside the client process. The client is the remote.
 pub fn indexd_addr() -> std::net::SocketAddr {
@@ -80,7 +81,8 @@ fn start_indexd(catalog: orchard_core::CatalogFile, settings: orchard_core::Sett
                 indexd_addr()
             );
             std::thread::spawn(|| {
-                let _ = orchard_flatpak::disable_oci_remote().output();
+                let _ = orchard_flatpak::disable_oci_remote()
+                    .output_within(orchard_flatpak::QUERY_TIMEOUT);
             });
             return;
         }
@@ -135,7 +137,7 @@ fn start_indexd(catalog: orchard_core::CatalogFile, settings: orchard_core::Sett
                 orchard_flatpak::ensure_oci_remote(&url),
                 orchard_flatpak::point_oci_remote(&url),
             ] {
-                match cmd.output() {
+                match cmd.output_within(orchard_flatpak::QUERY_TIMEOUT) {
                     Ok(output) if output.status.success() => {}
                     Ok(output) => eprintln!(
                         "flatpak remote setup failed ({}): {}",

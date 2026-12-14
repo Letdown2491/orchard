@@ -24,6 +24,7 @@ use orchard_core::{
 
 use crate::line_edit::{self, LineEdit};
 use crate::ui::{self, Tone, app_icon, badge, button};
+use orchard_flatpak::OutputWithin as _;
 
 /// Port the in-process indexd listens on. The client is the remote.
 pub use orchard_core::INDEXD_PORT;
@@ -1317,7 +1318,7 @@ impl StoreRoot {
                 .background_executor()
                 .spawn(async move {
                     orchard_flatpak::remote_metadata(scope, &remote_meta, &id)
-                        .output()
+                        .output_within(orchard_flatpak::REMOTE_TIMEOUT)
                         .ok()
                         .filter(|out| out.status.success())
                         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -1329,7 +1330,7 @@ impl StoreRoot {
                 .background_executor()
                 .spawn(async move {
                     orchard_flatpak::remote_info(scope, &remote, &id)
-                        .output()
+                        .output_within(orchard_flatpak::REMOTE_TIMEOUT)
                         .ok()
                         .filter(|out| out.status.success())
                         .map(|out| {
@@ -2927,8 +2928,8 @@ impl StoreRoot {
                                 let runtime_ref = runtime_ref.clone();
                                 async move {
                                     orchard_flatpak::info_ref(scope, &runtime_ref)
-                                        .status()
-                                        .is_ok_and(|s| s.success())
+                                        .output_within(orchard_flatpak::QUERY_TIMEOUT)
+                                        .is_ok_and(|out| out.status.success())
                                 }
                             })
                             .await;
@@ -2956,8 +2957,8 @@ impl StoreRoot {
                                         let runtime_ref = runtime_ref.clone();
                                         async move {
                                             orchard_flatpak::remote_info(scope, &remote, &runtime_ref)
-                                                .status()
-                                                .is_ok_and(|s| s.success())
+                                                .output_within(orchard_flatpak::REMOTE_TIMEOUT)
+                                                .is_ok_and(|out| out.status.success())
                                         }
                                     })
                                     .await;
@@ -3595,8 +3596,8 @@ impl StoreRoot {
                     .spawn(async move {
                         if let Some((scope, runtime_ref)) = verify
                             && !orchard_flatpak::info_ref(scope, &runtime_ref)
-                                .status()
-                                .is_ok_and(|s| s.success())
+                                .output_within(orchard_flatpak::QUERY_TIMEOUT)
+                                .is_ok_and(|out| out.status.success())
                         {
                             return Err(format!(
                                 "the runtime deploy did not stick: {runtime_ref} is not deployed, so the install cannot continue"
@@ -9483,7 +9484,7 @@ fn pick_runtime_remote(
 fn load_reviewed() -> (Vec<StoreApp>, Vec<RemoteChannel>, Vec<RemoteChannel>) {
     let arch = orchard_core::host_ref_arch();
     let listings: Vec<orchard_flatpak::RemoteListing> =
-        match orchard_flatpak::list_remotes().output() {
+        match orchard_flatpak::list_remotes().output_within(orchard_flatpak::QUERY_TIMEOUT) {
             Ok(out) if out.status.success() => {
                 orchard_flatpak::parse_remotes(&String::from_utf8_lossy(&out.stdout))
             }
@@ -9551,7 +9552,7 @@ fn load_reviewed() -> (Vec<StoreApp>, Vec<RemoteChannel>, Vec<RemoteChannel>) {
 fn refresh_channel(channel: RemoteChannel) -> Option<(Vec<StoreApp>, RemoteChannel)> {
     let scope = channel_scope(&channel);
     let out = orchard_flatpak::update_appstream(scope, &channel.remote)
-        .output()
+        .output_within(orchard_flatpak::REMOTE_TIMEOUT)
         .ok()?;
     if !out.status.success() {
         eprintln!(
@@ -10368,7 +10369,9 @@ fn connect_relay() -> String {
 /// an empty map would read as "nothing is installed", and every row
 /// would lose its state while a failed remove read as done.
 fn list_installed() -> Option<HashMap<String, Vec<InstalledInfo>>> {
-    let output = orchard_flatpak::list_installed().output().ok()?;
+    let output = orchard_flatpak::list_installed()
+        .output_within(orchard_flatpak::QUERY_TIMEOUT)
+        .ok()?;
     if !output.status.success() {
         eprintln!(
             "flatpak list failed: {}",
@@ -10427,7 +10430,9 @@ fn installed_size(app_id: &str, user_scope: bool) -> Option<String> {
     } else {
         orchard_flatpak::Scope::System
     };
-    let output = orchard_flatpak::info(scope, app_id).output().ok()?;
+    let output = orchard_flatpak::info(scope, app_id)
+        .output_within(orchard_flatpak::QUERY_TIMEOUT)
+        .ok()?;
     if !output.status.success() {
         return None;
     }

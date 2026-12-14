@@ -33,6 +33,81 @@ use std::process::Command;
 /// remote flow; the MVP installs images directly instead).
 pub const REMOTE_NAME: &str = "orchard";
 
+/// How long a question about flatpak's own state may take before the
+/// caller gives up on it: a wedged flatpak (a lock, a stuck system
+/// helper) must not stall the app's background work forever.
+pub const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The same for a question that reaches a remote over the network.
+pub const REMOTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// [`Command::output`] with a time limit: past it the child is killed
+/// and the call returns a `TimedOut` error. For queries; installs and
+/// removals run as jobs, which the user can cancel.
+pub trait OutputWithin {
+    fn output_within(
+        &mut self,
+        limit: std::time::Duration,
+    ) -> std::io::Result<std::process::Output>;
+}
+
+impl OutputWithin for Command {
+    fn output_within(
+        &mut self,
+        limit: std::time::Duration,
+    ) -> std::io::Result<std::process::Output> {
+        use std::io::Read;
+        use std::process::Stdio;
+        self.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = self.spawn()?;
+        // drained on their own threads, so a chatty child never blocks
+        // on a full pipe while this one waits for it to exit
+        let drain = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let stdout = drain(
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let stderr = drain(
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let deadline = std::time::Instant::now() + limit;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("flatpak did not answer within {}s", limit.as_secs()),
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        Ok(std::process::Output {
+            status,
+            stdout: stdout.join().unwrap_or_default(),
+            stderr: stderr.join().unwrap_or_default(),
+        })
+    }
+}
+
 /// True when Orchard itself runs inside a flatpak sandbox.
 pub fn running_in_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
@@ -102,10 +177,10 @@ pub fn disable_oci_remote() -> Command {
 /// remote refuses to start on false, since the same name could
 /// otherwise lead anywhere.
 pub fn prepare_oci_remote(index_url: &str) -> bool {
-    let _ = ensure_oci_remote(index_url).output();
-    let _ = point_oci_remote(index_url).output();
+    let _ = ensure_oci_remote(index_url).output_within(QUERY_TIMEOUT);
+    let _ = point_oci_remote(index_url).output_within(QUERY_TIMEOUT);
     list_remotes()
-        .output()
+        .output_within(QUERY_TIMEOUT)
         .map(|out| {
             parse_remotes(&String::from_utf8_lossy(&out.stdout))
                 .iter()
@@ -153,7 +228,10 @@ pub fn reinstall_ref(ref_: &str, remote: &str, scope: Scope, no_deps: bool) -> C
 pub fn installed_origin(scope: Scope, ref_: &str) -> Option<String> {
     let mut cmd = flatpak_command();
     cmd.args(["info", scope.flag(), "--show-origin", ref_]);
-    let out = cmd.output().ok().filter(|out| out.status.success())?;
+    let out = cmd
+        .output_within(QUERY_TIMEOUT)
+        .ok()
+        .filter(|out| out.status.success())?;
     let origin = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!origin.is_empty()).then_some(origin)
 }
@@ -194,7 +272,10 @@ pub const IMAGE_INSTALL_SINCE: (u32, u32) = (1, 17);
 pub fn host_version() -> Option<(u32, u32)> {
     static VERSION: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
     *VERSION.get_or_init(|| {
-        let out = flatpak_command().arg("--version").output().ok()?;
+        let out = flatpak_command()
+            .arg("--version")
+            .output_within(QUERY_TIMEOUT)
+            .ok()?;
         parse_version(&String::from_utf8_lossy(&out.stdout))
     })
 }
@@ -638,6 +719,24 @@ pub fn installed_metadata(app_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_query_past_its_limit_is_killed() {
+        let started = std::time::Instant::now();
+        let err = Command::new("sh")
+            .args(["-c", "sleep 10"])
+            .output_within(std::time::Duration::from_millis(200))
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let out = Command::new("sh")
+            .args(["-c", "echo out; echo err >&2"])
+            .output_within(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"out\n");
+        assert_eq!(out.stderr, b"err\n");
+    }
 
     fn arg_strings(cmd: &Command) -> Vec<String> {
         cmd.get_args()
