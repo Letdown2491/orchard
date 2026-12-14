@@ -10,3 +10,6 @@ packaging/apk/out/
 packaging/arch/out/
 # python bytecode
 relay/__pycache__/
+
+# flatpak leaves its oci-XXXX working folder wherever an oci-archive install runs
+/oci-*/

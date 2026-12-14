@@ -77,6 +77,20 @@ def license_texts(package):
     return texts
 
 
+def source_lines(package):
+    """Where the shipped code comes from. A crate patched in from git
+    ships the fork at a commit, not the upstream its manifest names."""
+    source = package["source"]
+    if source.startswith("git+"):
+        url, _, commit = source[len("git+"):].partition("#")
+        url = url.split("?", 1)[0]
+        lines = [f"Source: {url} at commit {commit} (a patched fork)"]
+        if package.get("repository"):
+            lines.append(f"Upstream: {package['repository']}")
+        return lines
+    return [f"Source: {package['repository']}"] if package.get("repository") else []
+
+
 def render():
     crates = {}
     for target in TARGETS:
@@ -93,14 +107,14 @@ def render():
         "",
     ]
     for package in ordered:
-        lines.append(f"  {package['name']} {package['version']}: {package.get('license') or 'see its licence file'}")
+        fork = " (patched fork)" if package["source"].startswith("git+") else ""
+        lines.append(f"  {package['name']} {package['version']}{fork}: {package.get('license') or 'see its licence file'}")
     lines.append("")
     for package in ordered:
         lines.append("=" * 72)
         lines.append(f"{package['name']} {package['version']}")
         lines.append(f"Licence: {package.get('license') or 'see below'}")
-        if package.get("repository"):
-            lines.append(f"Source: {package['repository']}")
+        lines.extend(source_lines(package))
         lines.append("=" * 72)
         texts = license_texts(package)
         if not texts:

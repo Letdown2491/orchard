@@ -73,7 +73,7 @@ Crates:
   byteorder 1.5.0: Unlicense OR MIT
   byteorder-lite 0.1.0: Unlicense OR MIT
   bytes 1.12.1: MIT
-  calloop 0.14.3: MIT
+  calloop 0.14.3 (patched fork): MIT
   calloop-wayland-source 0.4.2: MIT
   cbc 0.1.2: MIT OR Apache-2.0
   cbc 0.2.1: MIT OR Apache-2.0
@@ -220,7 +220,7 @@ Crates:
   itoa 1.0.18: MIT OR Apache-2.0
   jiff 0.2.46: Unlicense OR MIT
   jiff-core 0.1.8: Unlicense OR MIT
-  khronos-egl 6.0.0: MIT/Apache-2.0
+  khronos-egl 6.0.0 (patched fork): MIT/Apache-2.0
   kurbo 0.13.1: Apache-2.0 OR MIT
   lazy_static 1.5.1: MIT OR Apache-2.0
   lebe 0.5.3: BSD-3-Clause
@@ -10830,7 +10830,8 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 calloop 0.14.3
 Licence: MIT
-Source: https://github.com/Smithay/calloop
+Source: https://github.com/zed-industries/calloop at commit 3759371fee14c40066d64777e2a36b6ffcc22590 (a patched fork)
+Upstream: https://github.com/Smithay/calloop
 ========================================================================
 
 --- LICENSE.txt ---
@@ -36105,7 +36106,8 @@ THE SOFTWARE.
 ========================================================================
 khronos-egl 6.0.0
 Licence: MIT/Apache-2.0
-Source: https://github.com/timothee-haudebourg/khronos-egl
+Source: https://github.com/zed-industries/khronos-egl at commit 42214b36347b108fd9630ca6254b96dde59e04fe (a patched fork)
+Upstream: https://github.com/timothee-haudebourg/khronos-egl
 ========================================================================
 
 --- LICENSE-APACHE ---
