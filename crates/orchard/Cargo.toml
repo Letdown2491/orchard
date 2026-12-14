@@ -69,6 +69,7 @@ vulkan-loader = ""
 [dependencies]
 anyhow = { workspace = true }
 gpui = { workspace = true }
+gpui_platform = { workspace = true }
 nostr = { workspace = true }
 orchard-core = { workspace = true }
 orchard-flatpak = { workspace = true }

@@ -13,7 +13,7 @@ mod qr;
 mod store;
 mod ui;
 
-use gpui::{App, AppContext as _, Application, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
 use crate::store::{INDEXD_PORT, StoreRoot};
 
@@ -145,14 +145,14 @@ fn main() {
         .skip(1)
         .find(|arg| arg.starts_with("orchard://"));
 
-    Application::new()
+    gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             // Establish the palette seam: defaults today, wallpaper-derived
             // palettes later swap this wholesale.
             crate::ui::apply_palette(&crate::ui::Palette::default());
             let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
-            cx.open_window(
+            let window = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(gpui::TitlebarOptions {
@@ -162,7 +162,7 @@ fn main() {
                     app_id: Some("rocks.orchard.Orchard".into()),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     let settings = settings_for_root.clone();
                     let root = cx.new(|cx| StoreRoot::new(cx, settings));
                     // a link launch opens the linked app's page
@@ -171,11 +171,19 @@ fn main() {
                         root.update(cx, |root, cx| root.open_deep_link(url, cx));
                     }
                     // Keyboard lives on the root from the start (type to search).
-                    window.focus(&root.read(cx).focus_handle);
+                    let focus = root.read(cx).focus_handle.clone();
+                    window.focus(&focus, cx);
                     root
                 },
-            )
-            .expect("failed to open Orchard window");
-            cx.activate(true);
+            );
+            // dropping the task would cancel the window
+            cx.spawn(async move |cx| match window.await {
+                Ok(_) => cx.update(|cx| cx.activate(true)),
+                Err(err) => {
+                    eprintln!("failed to open the Orchard window: {err:#}");
+                    std::process::exit(1);
+                }
+            })
+            .detach();
         });
 }

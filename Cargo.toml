@@ -13,7 +13,6 @@ members = [
 edition = "2024"
 version = "0.5.6"
 license = "MIT"
-repository = "https://github.com/Letdown2491/orchard"
 
 [workspace.dependencies]
 # internal
@@ -21,7 +20,6 @@ orchard-core = { path = "crates/orchard-core" }
 orchard-flatpak = { path = "crates/orchard-flatpak" }
 orchard-indexd = { path = "crates/orchard-indexd" }
 orchard-nostr = { path = "crates/orchard-nostr" }
-orchard-publish = { path = "crates/orchard-publish" }
 
 # shared
 anyhow = "1"
@@ -29,7 +27,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 axum = "0.8"
-gpui = "0.2.2"
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
 
 # catalog ingest (pure Rust backends: no zlib/openssl headers needed)
 quick-xml = "0.38"
@@ -49,3 +48,11 @@ qrcodegen = "1.8"
 tar = "0.4"
 base64 = "0.22"
 toml = "0.8"
+
+# Fixes GPUI's README asks applications to add, since cargo ignores a
+# dependency's own [patch] section: an idle-callback flood that starves
+# input events, and a panic when a driver fails an EGL call silently.
+# Drop each one when a GPUI release no longer lists it.
+[patch.crates-io]
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }

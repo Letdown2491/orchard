@@ -33,7 +33,7 @@ client, not a gatekeeper.**
 | Update affordance | No "Update available" badge: the Update button wears the amber itself, on rows and the app page; a publisher-key change is a banner on the page and a line in the confirm modal |
 | Update seam | Image updates are uninstall-then-install: flatpak 1.18.4 refuses `flatpak install` over an installed ref at any version (`--or-update` included) and the `oci:` flow's origin remote is transient, so `flatpak update` is blind. The running instance survives the uninstall (deleted deploys stay mapped) and user data is kept. Bundle artifacts (`.flatpak` over https) install with `--bundle` and update in place, no chain. Remote-installed apps (issue #7) retire the seam: `flatpak update` sees the registered remote and the summary carries the digests; the seam remains only for direct-path installs |
 | Screenshots | The listing carries them as `screenshot` tag rows: absolute URLs, best first, the store renders the first six from the same disk cache the icons use. No media service and no blobs: the publisher hosts the bytes like the icon |
-| Language / UI | Rust end-to-end; GPUI `0.2` from crates.io |
+| Language / UI | Rust end-to-end; GPUI `0.3` from crates.io |
 | Build | Podman container on the atomic host (see "Build environment") |
 | Trust grouping | Flathub listings group by the developer claim (navigation); Orchard listings group by publisher key only |
 | Trust scoring | No reputation scores, no WoT-as-a-service: trust renders as facts qualified by the personal graph, never as computed judgments |
@@ -406,7 +406,7 @@ sandbox; bump the pin with the runtime the publish manifest targets, and wipe
 ## Risks / open questions
 
 - App id ownership (decided 2026-12-07, see Trust without review; ships in 0.6.0). Residual risks: an unproven id belongs to whoever is received first until someone proves it, and the hosted remote's plain flatpak users follow whatever owner the indexer resolves.
-- GPUI on Linux is its youngest backend; API churns. Pin `0.2.x`; watch signatures.
+- GPUI on Linux is its youngest backend; API churns. Pin the exact version (`=0.3.0`); watch signatures.
 - Review spam / sybil resistance: executed defenses are in Trust without review; the
   residual is accepted: a fresh client with no circle can still be flooded with noise,
   which nothing prevents (intent is unreadable; only permissions are enforceable).

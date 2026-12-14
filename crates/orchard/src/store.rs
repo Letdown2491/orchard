@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt, AnyElement, ClickEvent, ClipboardItem, Context, FocusHandle, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement, Point, Render, ScrollHandle, ScrollStrategy,
-    ScrollWheelEvent, SharedString, Styled, StyledText, TextLayout, TextRun,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    MouseButton, MouseDownEvent, ParentElement, Point, Render, ScrollEvent, ScrollHandle,
+    ScrollStrategy, SharedString, Styled, StyledText, TextLayout, TextRun, UniformListScrollHandle,
+    Window, div, prelude::*, px, uniform_list,
 };
 
 use orchard_core::{
@@ -4040,7 +4040,7 @@ impl StoreRoot {
             uniform_list("app-list", rows.len(), move |range, window, cx| {
                 view.update(cx, |root, cx| root.render_rows(&rows, range, window, cx))
             })
-            .track_scroll(self.list_handle.clone())
+            .track_scroll(&self.list_handle)
             .flex_1()
             .min_w_0()
             .bg(ui::inset())
@@ -5154,7 +5154,7 @@ impl StoreRoot {
                     // vertical drift would scroll the page too. Own
                     // x-dominant gestures here and stop the event before
                     // the page's scroll handler runs.
-                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
                         if delta.x.abs() > delta.y.abs() {
                             let mut offset = this.shot_handle.offset();
@@ -7272,9 +7272,9 @@ impl Render for StoreRoot {
                 root.child(self.render_layers(window.text_style().font(), cx))
             })
             .id("store-root")
-            .on_click(cx.listener(|this, _e: &ClickEvent, window, _cx| {
+            .on_click(cx.listener(|this, _e: &ClickEvent, window, cx| {
                 // Keep the keyboard attached to the search context.
-                window.focus(&this.focus_handle);
+                window.focus(&this.focus_handle, cx);
             }))
     }
 }

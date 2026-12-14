@@ -39,19 +39,15 @@ shims become unreadable). Recovery from the host:
 The project bind mount (`$PWD:/work:Z`) keeps its :Z. Relabeling the
 project tree is fine; relabeling the volumes is not.
 
-## The libc pin (learned 2026-10-10)
+## GPUI upgrades (learned 2026-12-13)
 
-Cargo.lock pins `libc` at 0.2.189, deliberately: gpui's tree pulls `xattr`
-0.2.3 (via `zed-async-tar`), whose `platforms!` macro references
-`libc::ENOATTR`; libc removed that constant from its linux targets in
-0.2.190 (the linux errno is ENODATA). `nix 0.31` (via `which`, via gpui)
-floors libc at ^0.2.186, and 0.2.186 through 0.2.189 still carry ENOATTR,
-so 0.2.189 satisfies everyone. A bare `cargo update` bumps libc to 0.2.190+
-and xattr stops compiling; re-pin with:
+`gpui` and `gpui_platform` are pinned to one exact version and move together. GPUI tracks the latest stable Rust, so an upgrade usually needs `rust-toolchain.toml` bumped too. Keep both the `wayland` and `x11` features: dropping one locks out those desktops. The `[patch.crates-io]` entries come from GPUI's README; check them on every upgrade.
 
-    cargo update -p libc --precise 0.2.189
+Test an upgrade inside the flatpak sandbox, not only as the bare binary: the renderer needs `devices=dri` in `self/tree/metadata`, and without it falls back with MESA errors on stderr.
 
-Revisit when gpui ships a tree without xattr 0.2.x.
+If cargo says a version that exists on crates.io can't be found, its cached index entry is stale. Delete that crate's file under `~/.cargo/registry/index/*/.cache/` inside the container.
+
+The old `libc` pin (0.2.189, for `xattr` 0.2.3) is gone: GPUI 0.3.0 no longer pulls that `xattr`.
 
 ## Rules
 

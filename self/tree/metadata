@@ -6,6 +6,7 @@ command=orchard
 [Context]
 sockets=x11;wayland;
 shared=network;
+devices=dri;
 filesystems=home;/var/lib/flatpak:ro;
 
 [Session Bus Policy]

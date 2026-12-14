@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.0 (unreleased)
+
+- **Orchard runs on GPUI 0.3.0 (issue #41).** The interface toolkit moves forward a year, with a new renderer that draws on your graphics card. The flatpak now asks for GPU access (`devices=dri`), so the update lists one new permission.
+
 ## v0.5.6 (2026-12-13)
 
 A small fix release for publishers making their first release, and for anyone on an older flatpak.
