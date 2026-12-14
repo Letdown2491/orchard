@@ -389,10 +389,10 @@ pub struct StoreRoot {
     /// Disk usage for the settings page, measured on open and after a
     /// clear, never per frame.
     cache_sizes: (u64, u64),
-    /// Sandbox metadata read from the remote for apps that are not
-    /// installed (reviewed channel), fetched on page open and cached
-    /// for the session.
-    remote_metadata: HashMap<String, String>,
+    /// Sandbox metadata read from the remote (reviewed channel), fetched
+    /// on page open, with the row version it was read for: a new
+    /// release's row reads it again rather than show the old grants.
+    remote_metadata: HashMap<String, (Option<String>, String)>,
     /// Sizes of the remote commit for apps that are not installed:
     /// app id -> (download, installed), humanized by flatpak.
     remote_sizes: HashMap<String, (Option<String>, Option<String>)>,
@@ -1046,6 +1046,19 @@ impl StoreRoot {
         self.installed.contains_key(app_id)
     }
 
+    /// The sandbox metadata of the build `app`'s row would deploy: the
+    /// release's own (publisher rows), or the remote's for this row's
+    /// version (reviewed rows). Never the installed deployment's, whose
+    /// grants may differ, and never a twin row's.
+    fn offered_permissions(&self, app: &StoreApp) -> Option<String> {
+        app.metadata.clone().or_else(|| {
+            self.remote_metadata
+                .get(&app_key(&app.app_id, app.publisher.as_deref()))
+                .filter(|(read_for, _)| *read_for == app.version)
+                .map(|(_, metadata)| metadata.clone())
+        })
+    }
+
     /// Whether `app`'s row is the installed build's own source.
     fn row_is_source(&self, app: &StoreApp) -> bool {
         self.deployment(&app.app_id, app.branch.as_deref())
@@ -1203,7 +1216,18 @@ impl StoreRoot {
         cx: &mut Context<Self>,
     ) {
         let key = app_key(app_id, self.selected_publisher.as_deref());
-        if self.remote_metadata.contains_key(&key) && self.remote_sizes.contains_key(&key)
+        let version = self
+            .apps
+            .iter()
+            .find(|a| {
+                a.app_id == app_id && a.publisher.as_deref() == self.selected_publisher.as_deref()
+            })
+            .and_then(|a| a.version.clone());
+        let current = self
+            .remote_metadata
+            .get(&key)
+            .is_some_and(|(read_for, _)| *read_for == version);
+        if current && self.remote_sizes.contains_key(&key)
             || !self.remote_fetching.insert(key.clone())
         {
             return;
@@ -1242,7 +1266,8 @@ impl StoreRoot {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(metadata) = metadata {
-                    this.remote_metadata.insert(key.clone(), metadata);
+                    this.remote_metadata
+                        .insert(key.clone(), (version, metadata));
                 }
                 if let Some(sizes) = sizes {
                     this.remote_sizes.insert(key.clone(), sizes);
@@ -4673,17 +4698,19 @@ impl StoreRoot {
         let job = self.jobs.get(&app_id).cloned();
         let verified = self.verified.get(&page_key).cloned();
 
-        // the permissions source, in order: catalog metadata (Orchard
-        // channel), the deploy's ini (installed apps), the remote's
-        // manifest (pre-install check on the reviewed channel)
-        let sandbox_metadata: Option<String> = app
-            .metadata
-            .clone()
-            .or_else(|| {
-                self.deployment(&app_id, None)
-                    .and_then(|info| info.metadata.clone())
-            })
-            .or_else(|| self.remote_metadata.get(&page_key).cloned());
+        // the permissions shown: the offered build's, the same source
+        // the confirm reads; only when those are unknown, the installed
+        // deployment's, under a heading that says so
+        let (sandbox_metadata, installed_grants) = match self.offered_permissions(&app) {
+            Some(metadata) => (Some(metadata), false),
+            None => {
+                let installed = self
+                    .deployment(&app_id, app.branch.as_deref())
+                    .and_then(|info| info.metadata.clone());
+                let shown = installed.is_some();
+                (installed, shown)
+            }
+        };
 
         // the header icon: cached AppStream PNG, or a disk-cache fetch
         // of the remote icon, or the initials tile
@@ -5300,7 +5327,11 @@ impl StoreRoot {
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(ui::text())
                                 .child(ui::icon("icons/shield.svg", 13., ui::text()))
-                                .child("What it can access"),
+                                .child(if installed_grants {
+                                    "What the installed version can access"
+                                } else {
+                                    "What it can access"
+                                }),
                         )
                         .child(render_permissions_static(&metadata)),
                 )
@@ -7385,12 +7416,18 @@ impl StoreRoot {
             Confirm::Remove { app_id, .. } => (app_id.clone(), None),
             _ => (String::new(), None),
         };
-        let app = self
+        // a removal names any row of the app; everything else speaks for
+        // the exact row, and a twin's grants are never this build's
+        let exact = self
             .apps
             .iter()
             .find(|a| a.app_id == app_id && a.publisher.as_deref() == publisher.as_deref())
-            .or_else(|| self.apps.iter().find(|a| a.app_id == app_id))
             .cloned();
+        let app = exact.clone().or_else(|| {
+            matches!(confirm, Confirm::Remove { .. })
+                .then(|| self.apps.iter().find(|a| a.app_id == app_id).cloned())
+                .flatten()
+        });
         let name = app
             .as_ref()
             .map(|a| a.name.clone())
@@ -7400,11 +7437,7 @@ impl StoreRoot {
         // the sandbox facts of the build about to be deployed, medium-
         // and-high grants only. Never the installed deployment's: an
         // update's grants may differ, and unknown must read as unknown.
-        let metadata: Option<String> =
-            app.as_ref().and_then(|a| a.metadata.clone()).or_else(|| {
-                let key = app_key(&app_id, publisher.as_deref());
-                self.remote_metadata.get(&key).cloned()
-            });
+        let metadata: Option<String> = exact.as_ref().and_then(|app| self.offered_permissions(app));
         let grant_rows: Vec<(gpui::Rgba, String)> = metadata
             .as_deref()
             .map(|meta| {
