@@ -395,13 +395,13 @@ on:
 
 jobs:
   publish:
-    uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.5
+    uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.6
     with:
       manifest-path: app.publish.toml
       matrix: '{"include":[{"arch":"linux-x86_64","runner":"ubuntu-latest"}]}'
       registry: ghcr.io/owner/myapp
       # Pin the Orchard ref the publisher builds from: bump deliberately.
-      orchard-ref: v0.5.5
+      orchard-ref: v0.5.6
     secrets:
       ORCHARD_NSEC: ${{ secrets.ORCHARD_NSEC }}
 ```

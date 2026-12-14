@@ -12,11 +12,11 @@ repository = "https://github.com/Letdown2491/orchard"
 icon = "https://raw.githubusercontent.com/Letdown2491/orchard/main/assets/orchard-512.png"
 
 [release]
-version = "0.5.5"
+version = "0.5.6"
 arch = "linux-x86_64"
 # Every declared platform must be present in the combined release.
 platforms = ["linux-x86_64", "linux-aarch64"]
-notes = "Hardening: updates deploy a new runtime before touching the app, published symlinks and aarch64 runtimes are fixed, a hosted indexer verifies NIP-05 addresses and guards its proxy, and every package carries its licence notices."
+notes = "Fixes: Orchard says when flatpak is too old to install an app instead of failing with a misleading error, and publishers get a working reusable workflow, smoother first uploads to ghcr.io and the right version in flatpak list."
 
 [artifact]
 tree = "tree"

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.5.6 (unreleased)
+
+A small fix release for publishers making their first release, and for anyone on an older flatpak.
+
+**Publishers: what to do.**
+
+- **Calling the reusable workflow:** move both `uses: ...orchard-publish.yml` and `orchard-ref` to `v0.5.6`. In earlier versions its jobs were skipped when another repository called it, so a green run may have published nothing. Check that your release is really out.
+- **First release on ghcr.io:** the upload now succeeds with a warning while the package is private. Make the package public, then re-run the signing job.
+
+- **Fixed: installs failed with a misleading error on flatpak older than 1.17 (issue #43).** Those versions can't install from an image, and reported "No remote refs found". Orchard now checks first and says which version it needs, before it downloads anything or an update removes the installed app. The README states the requirement. Ubuntu 26.04 ships 1.16; the Flatpak team's `ppa:flatpak/stable` has a newer one.
+- **Fixed: `--upload-only` failed on a new, private ghcr.io package (issue #45).** The push had worked, but the check that anyone can pull it failed the run before CI saved the metadata. It's now a warning when only uploading. Signing still refuses until the package is public, and says so.
+- **Fixed: the reusable workflow skipped its jobs for every caller (issue #46).** They were guarded on an event name a called workflow never sees.
+- **Fixed: images carried two AppStream snippets (issue #42).** Trees from `flatpak-builder` already hold one, and the publisher added its own at the same path, so which version `flatpak list` showed was down to chance. Only the generated one ships now. Layers no longer repeat any path, so the same tree builds to a different digest than under 0.5.5; releases already published are unaffected.
+
 ## v0.5.5 (2026-12-07)
 
 A hardening release: updates that can't strand an app, a publisher that ships what's on disk, and the security fixes from the 0.5.5 audit.
