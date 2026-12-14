@@ -144,7 +144,7 @@ pub fn time_ago(unix: i64, now: i64) -> String {
 /// its NIP-05 check confirmed), else the truncated key. Plus the
 /// migration marker when a row succeeded another publisher: the
 /// trust-relevant fact a browser can show.
-fn publisher_html(publisher: &Publisher, successor_to: Option<&str>) -> String {
+fn publisher_html(publisher: &Publisher, handed_over_from: &[String]) -> String {
     let identity = match &publisher.nip05 {
         Some(nip05) => format!(
             "{} <span class=\"muted\">(NIP-05 verified)</span>",
@@ -152,7 +152,7 @@ fn publisher_html(publisher: &Publisher, successor_to: Option<&str>) -> String {
         ),
         None => format!("<code>{}</code>", escape(&short_key(&publisher.pubkey))),
     };
-    let migration = match successor_to {
+    let migration = match handed_over_from.first() {
         Some(prev) => format!(
             " <span class=\"muted\">(key migrated from <code>{}</code>)</span>",
             escape(&short_key(prev))
@@ -281,7 +281,7 @@ pub fn list_page(apps: &[CatalogApp], sort: Sort, page_number: usize) -> String 
                     escape(&app.summary),
                     escape(&app.version),
                     escape(&time_ago(app.published_at, now as i64)),
-                    publisher_html(&app.publisher, app.successor_to.as_deref()),
+                    publisher_html(&app.publisher, &app.handed_over_from),
                 )
             })
             .collect()
@@ -545,7 +545,7 @@ pub fn detail_page(
             escape(&app.name),
             escape(&app.version),
             escape(&description),
-            publisher_html(&app.publisher, app.successor_to.as_deref()),
+            publisher_html(&app.publisher, &app.handed_over_from),
             escape(&app.app_id),
             escape(&app.flatpak_ref),
             remote_url = escape(&remote_url),
@@ -620,7 +620,7 @@ mod tests {
             metadata: None,
             notes: None,
             published_at: 0,
-            successor_to: None,
+            handed_over_from: Vec::new(),
         };
         let page = list_page(&[app], Sort::Updated, 1);
         assert!(!page.contains("<script>alert(1)"));
@@ -654,7 +654,7 @@ mod tests {
             metadata: None,
             notes: None,
             published_at,
-            successor_to: None,
+            handed_over_from: Vec::new(),
         }
     }
 
@@ -861,7 +861,7 @@ mod tests {
             metadata: None,
             notes: None,
             published_at: 0,
-            successor_to: None,
+            handed_over_from: Vec::new(),
         };
         let page = detail_page("https://index.example.com", &app, &[], &[]);
         assert!(page.contains(

@@ -254,11 +254,13 @@ pub struct CatalogApp {
     pub notes: Option<String>,
     #[serde(default)]
     pub published_at: i64,
-    /// The previous publisher key that signed a migration statement
-    /// naming this row's publisher, when one exists: the difference
-    /// between an authorized handover and an unexplained new key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub successor_to: Option<String>,
+    /// Every earlier publisher of this app id that signed a migration
+    /// statement naming this row's publisher, longest-known first: the
+    /// difference between an authorized handover and an unexplained new
+    /// key. All of them, so a stranger's statement cannot push out the
+    /// real one; a reader trusts only a key it already knew.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handed_over_from: Vec<String>,
 }
 
 /// Which half of the store an app came from, for badges and install routing.
@@ -311,9 +313,9 @@ pub struct StoreApp {
     /// Pinned digest (publisher channel only).
     pub pinned_digest: Option<String>,
     pub oci_assets: Option<Vec<crate::oci_asset::BlobAsset>>,
-    /// The previous publisher key that designated this row's
-    /// publisher (publisher channel only).
-    pub successor_to: Option<String>,
+    /// Earlier publishers of this app id that handed it to this row's
+    /// publisher, longest-known first (publisher channel only).
+    pub handed_over_from: Vec<String>,
     /// Platform tags the listing claims (publisher channel only).
     /// Empty: unknown or reviewed channel.
     pub platforms: Vec<String>,
@@ -353,7 +355,7 @@ impl StoreApp {
             location: None,
             pinned_digest: None,
             oci_assets: None,
-            successor_to: None,
+            handed_over_from: Vec::new(),
             platforms: Vec::new(),
             published_at: 0,
             branch: None,
@@ -389,7 +391,7 @@ impl StoreApp {
             location: Some(app.location.clone()),
             pinned_digest: app.digest.clone(),
             oci_assets: app.oci_assets.clone(),
-            successor_to: app.successor_to.clone(),
+            handed_over_from: app.handed_over_from.clone(),
             platforms: app.platforms.clone(),
             published_at: app.published_at,
             branch: Some(app.branch.clone()),

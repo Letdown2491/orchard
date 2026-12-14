@@ -836,6 +836,28 @@ impl Feed {
         self.catalog_for(&orchard_core::host_platform())
     }
 
+    /// The earlier publishers of `app_id` that handed it to `author`:
+    /// a statement for this app id, from a key that listed it. A key
+    /// that never published the app has nothing to hand over, so its
+    /// statement counts for nothing. Longest-known first.
+    fn handed_over_from(&self, app_id: &str, author: &str) -> Vec<String> {
+        let mut keys: Vec<&String> = self
+            .migrations
+            .iter()
+            .filter(|((migrated, old_key), migration)| {
+                migrated == app_id
+                    && old_key != author
+                    && migration.new_key.as_deref() == Some(author)
+                    && self
+                        .listings
+                        .contains_key(&(app_id.to_string(), old_key.to_string()))
+            })
+            .map(|((_, old_key), _)| old_key)
+            .collect();
+        keys.sort_by_key(|key| (self.first_seen.get(*key).copied().unwrap_or(u64::MAX), *key));
+        keys.into_iter().cloned().collect()
+    }
+
     /// The catalog projected for one platform: releases built for
     /// other machines do not win, and a listing whose chain exists
     /// only for other platforms still projects (empty version, the
@@ -1045,17 +1067,7 @@ impl Feed {
                 homepage: listing.homepage.clone(),
                 notes: (!release.event.content.is_empty()).then(|| release.event.content.clone()),
                 published_at,
-                // the newest statement naming this publisher as
-                // successor, if any: the row's handover is authorized
-                // A statement for another app id hands over nothing here.
-                successor_to: self
-                    .migrations
-                    .iter()
-                    .filter(|((migrated, _), migration)| {
-                        migrated == app_id && migration.new_key.as_deref() == Some(author.as_str())
-                    })
-                    .max_by_key(|((_, _), migration)| migration.created_at)
-                    .map(|((_, old_key), _)| old_key.clone()),
+                handed_over_from: self.handed_over_from(app_id, author),
             });
         }
         apps.sort_by(|a, b| a.app_id.cmp(&b.app_id));
@@ -1765,8 +1777,23 @@ mod tests {
         // the surviving row carries the handover: the client can tell
         // an authorized rotation from an unexplained new key
         assert_eq!(
-            catalog.apps[0].successor_to.as_deref(),
-            Some(a.get_public_key().unwrap().to_string().as_str())
+            catalog.apps[0].handed_over_from,
+            vec![a.get_public_key().unwrap().to_string()]
+        );
+
+        // a stranger's newer statement naming the same successor neither
+        // replaces the real one nor counts: it never listed the app
+        let stranger = Keys::generate();
+        let cancel = EventBuilder::new(Kind::Custom(KIND_MIGRATION as u16), "")
+            .custom_created_at(Timestamp::now())
+            .tag(Tag::custom("d", ["com.example.Hello"]))
+            .tag(Tag::custom("p", [b.get_public_key().unwrap().to_string()]))
+            .finalize(&stranger)
+            .unwrap();
+        absorb_all(&mut feed, &[cancel]);
+        assert_eq!(
+            feed.catalog().apps[0].handed_over_from,
+            vec![a.get_public_key().unwrap().to_string()]
         );
 
         // revocation: a newer statement from the old key with no `p`
@@ -1783,7 +1810,7 @@ mod tests {
             feed.catalog()
                 .apps
                 .iter()
-                .all(|app| app.successor_to.is_none())
+                .all(|app| app.handed_over_from.is_empty())
         );
     }
 
@@ -1930,7 +1957,7 @@ mod tests {
             .iter()
             .find(|app| app.app_id == "com.victim.App" && app.publisher.pubkey == squatter_key)
             .expect("the squatter's row is listed");
-        assert_eq!(squatted.successor_to, None);
+        assert!(squatted.handed_over_from.is_empty());
     }
 
     /// A link is shown, opened and fetched as is: only plain web

@@ -4726,7 +4726,7 @@ impl StoreRoot {
                         .continuity
                         .apps
                         .get(&app.app_id)
-                        .is_some_and(|entry| handover_from_known_key(entry, app.successor_to.as_deref()));
+                        .is_some_and(|entry| handover_from_known_key(entry, &app.handed_over_from));
                     let (label, note) = if authorized {
                         (
                             "Publisher migrated",
@@ -8859,7 +8859,7 @@ fn catalog_fingerprint<'a>(rows: impl IntoIterator<Item = &'a StoreApp>) -> Stri
             fingerprint,
             "{}\u{1}{}\u{1}{:?}\u{1}{}\u{1}{}\u{1}{}",
             app.pinned_digest.as_deref().unwrap_or(""),
-            app.successor_to.as_deref().unwrap_or(""),
+            app.handed_over_from.join(","),
             (app.location.as_deref(), &app.oci_assets),
             app.repository.as_deref().unwrap_or(""),
             app.platforms.join("\u{2}"),
@@ -10303,19 +10303,19 @@ fn carry_metadata(old_rows: Vec<StoreApp>, incoming: &mut [StoreApp]) {
 /// sign a statement handing an app id away from a key nobody knew.
 fn handover_from_known_key(
     entry: &orchard_core::ContinuityKeys,
-    successor_to: Option<&str>,
+    handed_over_from: &[String],
 ) -> bool {
-    successor_to.is_some_and(|old| {
+    handed_over_from.iter().any(|old| {
         entry.keys.iter().any(|key| key == old) && !entry.flagged.iter().any(|key| key == old)
     })
 }
 
 /// True when a row's publisher is the authorized successor of the key
 /// that installed the app: the recorded installer signed a migration
-/// naming this publisher. The row carries that statement as
-/// `successor_to`, so the fact needs no event replay.
+/// naming this publisher. The row carries those keys as
+/// `handed_over_from`, so the fact needs no event replay.
 fn handover_authorized(app: &StoreApp, from: &str) -> bool {
-    app.successor_to.as_deref() == Some(from)
+    app.handed_over_from.iter().any(|key| key == from)
 }
 
 /// Update-available detection for one app: the deployed branch must
@@ -10524,9 +10524,9 @@ mod tests {
         let mut app = StoreApp::from_catalog(&catalog_fixture("App", 0));
         // the fixture row has no handover: a key change stays a change
         assert!(!handover_authorized(&app, "k"));
-        // the row's successor_to is the old key's signed migration:
-        // an update from exactly that key is authorized
-        app.successor_to = Some("k".into());
+        // the row carries the old key's signed migration: an update
+        // from exactly that key is authorized, whatever else names it
+        app.handed_over_from = vec!["stranger".into(), "k".into()];
         assert!(handover_authorized(&app, "k"));
         assert!(!handover_authorized(&app, "other"));
 
@@ -10536,10 +10536,15 @@ mod tests {
             keys: vec!["k".into(), "throwaway".into(), "new".into()],
             flagged: vec!["throwaway".into(), "new".into()],
         };
-        assert!(handover_from_known_key(&entry, Some("k")));
-        assert!(!handover_from_known_key(&entry, Some("throwaway")));
-        assert!(!handover_from_known_key(&entry, Some("stranger")));
-        assert!(!handover_from_known_key(&entry, None));
+        assert!(handover_from_known_key(&entry, &["k".into()]));
+        assert!(!handover_from_known_key(&entry, &["throwaway".into()]));
+        assert!(!handover_from_known_key(&entry, &["stranger".into()]));
+        assert!(!handover_from_known_key(&entry, &[]));
+        // a stranger's statement beside the real one changes nothing
+        assert!(handover_from_known_key(
+            &entry,
+            &["stranger".into(), "k".into()]
+        ));
     }
 
     #[test]
@@ -10762,7 +10767,7 @@ mod tests {
             homepage: None,
             notes: None,
             published_at,
-            successor_to: None,
+            handed_over_from: Vec::new(),
         }
     }
 
@@ -10896,7 +10901,7 @@ mod tests {
             homepage: None,
             notes: None,
             published_at: 0,
-            successor_to: None,
+            handed_over_from: Vec::new(),
         });
         let same = catalog_fingerprint(std::slice::from_ref(&app));
         assert_eq!(same, catalog_fingerprint(std::slice::from_ref(&app)));

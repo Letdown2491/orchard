@@ -26,13 +26,14 @@ fn main() {
         println!("absorbed: {} events, kinds {:?}", jsons.len(), kinds);
         for app in feed.catalog().apps {
             println!(
-                "  {} | publisher {} | successor_to {}",
+                "  {} | publisher {} | handed over from {}",
                 app.app_id,
                 &app.publisher.pubkey[..12],
-                app.successor_to
-                    .as_deref()
+                app.handed_over_from
+                    .iter()
                     .map(|k| k[..12].to_string())
-                    .unwrap_or_else(|| "none".into()),
+                    .collect::<Vec<_>>()
+                    .join(", "),
             );
         }
         println!("---");

@@ -580,6 +580,11 @@ fn absorb_newest(
     if event.kind != kind || !pubkeys.contains(&pubkey) {
         return;
     }
+    // a relay can hand back anything: an unsigned or forged follow list
+    // must not shape anyone's review circles, nor push out the real one
+    if event.verify().is_err() {
+        return;
+    }
     let created = event.created_at.as_secs();
     let known = newest
         .get(&pubkey)
@@ -919,6 +924,16 @@ mod tests {
         absorb_newest(&mut newest, &stale, Kind::ContactList, &requested);
         assert_eq!(newest[&pk].created_at.as_secs(), 200);
         assert_eq!(requested.len(), 1);
+
+        // a newer list with its content swapped after signing (a relay
+        // forging someone's follows) is not taken
+        let forged = EventBuilder::new(Kind::ContactList, "real")
+            .custom_created_at(Timestamp::from_secs(300))
+            .finalize(&keys)
+            .unwrap();
+        let forged = Event::from_json(forged.as_json().replace("\"real\"", "\"forged\"")).unwrap();
+        absorb_newest(&mut newest, &forged, Kind::ContactList, &requested);
+        assert_eq!(newest[&pk].created_at.as_secs(), 200);
     }
 
     /// A relay that accepts the connection and never answers must

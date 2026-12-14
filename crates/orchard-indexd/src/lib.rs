@@ -1673,7 +1673,7 @@ mod tests {
                 homepage: None,
                 notes: None,
                 published_at: 0,
-                successor_to: None,
+                handed_over_from: Vec::new(),
             }],
         }
     }
