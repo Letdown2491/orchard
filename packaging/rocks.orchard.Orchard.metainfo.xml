@@ -26,6 +26,20 @@
     <category>Network</category>
     <category>PackageManager</category>
   </categories>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The catalog: Flathub and Orchard apps in one list</caption>
+      <image>https://raw.githubusercontent.com/Letdown2491/orchard/v0.6.0/assets/screenshots/catalog.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>An app page with its publisher, digest and sandbox permissions</caption>
+      <image>https://raw.githubusercontent.com/Letdown2491/orchard/v0.6.0/assets/screenshots/app-page.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Settings: relays, update checks and privacy</caption>
+      <image>https://raw.githubusercontent.com/Letdown2491/orchard/v0.6.0/assets/screenshots/settings.png</image>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">rocks.orchard.Orchard.desktop</launchable>
   <url type="homepage">https://github.com/Letdown2491/orchard</url>
   <url type="bugtracker">https://github.com/Letdown2491/orchard/issues</url>

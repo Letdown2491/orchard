@@ -28,6 +28,7 @@ A new interface toolkit, installs on older flatpak, and a round of safety fixes 
 - **Fixed: review contact lists are checked.** Follow lists and profiles that fail their signature check are ignored.
 - **Fixed: one wrongly dated event could stop the catalog updating.** Events dated well into the future are now ignored.
 - **Fixed: Orchard's own listing showed only under All.** Its category was spelled the AppStream way, which publisher listings don't translate, so the System chip never included it.
+- **Orchard's listing has screenshots.** The catalog, an app page and Settings now show on Orchard's own page, in the README and in software centers that read the native packages.
 - **Faster catalog service (issue #30).** The catalog is built once per change instead of once or twice per request.
 - **Clearer messages.** A cancel that arrives after the job finished says so, a failed step after an uninstall says the app was removed, and a flatpak that stops answering is given up on instead of stalling the app.
 - **Release builds are pinned.** CI pulls its build images by digest and installs a checksum-pinned rustup, the reusable workflow builds the publisher with the pinned compiler, tests run on ARM too, and the licence notices name the patched forks that ship.

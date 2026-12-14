@@ -5,10 +5,13 @@ Nostr-based trust model in place of a review gate: publishers ship
 directly, clients verify signatures and digests, and the store is a
 client, not a gatekeeper.
 
-<p align="center">
-  <img src="docs/orchard-main.png" width="49%" alt="The Orchard catalog: Flathub rows beside the Orchard channel, category chips with counts, and the footer total">
-  <img src="docs/orchard-details.png" width="49%" alt="A detail page: identity header with Verify and install, the digest pin, the repository check, and sandbox permissions with risk levels">
-</p>
+## Screenshots
+
+![The Orchard catalog: Flathub apps and publisher apps in one list, with category chips and the footer total](assets/screenshots/catalog.png)
+
+![Orchard's own app page: the verified publisher, the digest pin, the repository check, and the sandbox permissions with their risk levels](assets/screenshots/app-page.png)
+
+![Settings: the channel the store opens on, catalog and profile relays with their health, update checks, remote images and cached data](assets/screenshots/settings.png)
 
 ## How it works
 
@@ -141,8 +144,7 @@ Rules the docs keep honest: orchard serves apps, Flathub serves runtimes (a cons
 - `relay/`: the operator kit for running a kind-restricted Orchard
   relay (config verified against nostr-rs-relay 0.10.0, verification
   probe, deployment notes).
-- `docs/`: screenshots.
-- `assets/`: the Orchard icon (listing and launcher rasters).
+- `assets/`: the Orchard icon (listing and launcher rasters) and the screenshots (`assets/screenshots/`), which the README and the listing share.
 
 ## Docs
 

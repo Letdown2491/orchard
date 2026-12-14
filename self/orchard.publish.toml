@@ -10,6 +10,13 @@ description = "Install and update Flatpak apps without gatekeepers. Publishers s
 categories = ["System"]
 repository = "https://github.com/Letdown2491/orchard"
 icon = "https://raw.githubusercontent.com/Letdown2491/orchard/main/assets/orchard-512.png"
+# Pinned to the release tag, so a listing always shows the screens of the
+# version it describes; the files live in assets/screenshots/.
+screenshots = [
+    "https://raw.githubusercontent.com/Letdown2491/orchard/v0.6.0/assets/screenshots/catalog.png",
+    "https://raw.githubusercontent.com/Letdown2491/orchard/v0.6.0/assets/screenshots/app-page.png",
+    "https://raw.githubusercontent.com/Letdown2491/orchard/v0.6.0/assets/screenshots/settings.png",
+]
 
 [release]
 version = "0.5.6"
