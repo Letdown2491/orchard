@@ -130,12 +130,7 @@ struct Listing {
 /// signer's clock running fast, and no more.
 pub const MAX_FUTURE_SKEW: u64 = 15 * 60;
 
-/// Seconds since the Unix epoch.
-pub fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
-}
+pub use orchard_core::now_secs;
 
 /// A publisher migration (kind 30066, Orchard-draft): signed by the
 /// OLD publisher key, `d` the app id, optional `p` the successor key.
@@ -1058,7 +1053,7 @@ impl Feed {
                 },
                 version,
                 platforms: listing.platforms.clone(),
-                flatpak_ref: format!("app/{app_id}/{ref_arch}/{branch}"),
+                flatpak_ref: orchard_core::app_ref(app_id, ref_arch, &branch),
                 branch,
                 channels,
                 location,
@@ -1167,8 +1162,8 @@ fn digest_agrees(digest: Option<&str>, location: Option<&str>) -> bool {
             && let Some(segment) = location.rsplit('/').next()
         {
             let hex = segment.trim_end_matches(".flatpak");
-            let is_hex64 = hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit());
-            if is_hex64 && !format!("sha256:{hex}").eq_ignore_ascii_case(digest) {
+            if orchard_core::is_hex64(hex) && !format!("sha256:{hex}").eq_ignore_ascii_case(digest)
+            {
                 return false;
             }
         }

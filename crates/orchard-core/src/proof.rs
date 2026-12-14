@@ -42,7 +42,7 @@ pub fn parse_proof_keys(body: &str) -> Option<Vec<ProofKey>> {
 }
 
 fn is_hex(line: &str) -> bool {
-    line.len() == 64 && line.chars().all(|c| c.is_ascii_hexdigit())
+    crate::is_hex64(line)
 }
 
 /// The `owner/repo` a repository link names when it is exactly a GitHub

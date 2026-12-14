@@ -70,12 +70,12 @@ pub fn write(
     let report = asset::validate_layout(layout)?;
     // The publisher builds the branch its channel declares. Preparation
     // and hosted-asset validation enforce that same invariant.
-    let expected = format!(
-        "app/{}/{}/{branch}",
+    let expected = orchard_core::app_ref(
         app_id,
         platform
             .strip_prefix("linux-")
-            .context("expected Linux platform")?
+            .context("expected Linux platform")?,
+        branch,
     );
     if report.flatpak_ref.as_deref() != Some(&expected) {
         bail!("OCI ref does not match the prepared application and platform");
@@ -268,14 +268,13 @@ pub fn validate_report(asset: &Prepared, report: &orchard_core::oci::VerifyRepor
     }
     // The publisher builds the branch its channel declares.
     // Preparation and hosted-asset validation enforce that invariant.
-    let expected = format!(
-        "app/{}/{}/{}",
-        asset.app_id,
+    let expected = orchard_core::app_ref(
+        &asset.app_id,
         asset
             .platform
             .strip_prefix("linux-")
             .context("expected Linux platform")?,
-        asset.branch
+        &asset.branch,
     );
     if report.flatpak_ref.as_deref() != Some(&expected) {
         bail!("manifest ref differs from asset");

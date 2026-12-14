@@ -15,7 +15,7 @@ pub mod proof;
 pub mod settings;
 
 pub use appstream::*;
-pub use ids::is_valid_app_id;
+pub use ids::{is_hex64, is_valid_app_id};
 pub use model::*;
 pub use oci::*;
 pub use permissions::*;
@@ -66,6 +66,19 @@ pub fn repository_link(url: &str) -> Option<String> {
         None => url.to_string(),
     };
     web_link(&link).is_some().then_some(link)
+}
+
+/// A flatpak application ref: `app/<id>/<arch>/<branch>`. An empty
+/// branch gives the prefix every branch of that app and arch shares.
+pub fn app_ref(app_id: &str, arch: &str, branch: &str) -> String {
+    format!("app/{app_id}/{arch}/{branch}")
+}
+
+/// Seconds since the Unix epoch, 0 if the clock reads before it.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }
 
 /// The deploy branch of a channel or branch name: `stable`, `main` and

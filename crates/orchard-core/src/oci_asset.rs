@@ -10,7 +10,7 @@ pub const MIME: &str = "application/vnd.oci.image.manifest.v1+json";
 
 pub fn hash_hex(value: &str) -> Result<&str> {
     let hex = value.strip_prefix("sha256:").unwrap_or(value);
-    if hex.len() != 64 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+    if !crate::is_hex64(hex) {
         bail!("expected a SHA-256 digest");
     }
     Ok(hex)

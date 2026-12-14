@@ -220,7 +220,7 @@ fn app_artifacts(app_id: &str) -> PathBuf {
 /// came from a relay event).
 fn digest_component(digest: &str) -> String {
     let hex = digest.trim_start_matches("sha256:");
-    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if orchard_core::is_hex64(hex) {
         hex.to_ascii_lowercase()
     } else {
         format!("unpinned-{:016x}", fnv1a(digest))

@@ -2797,11 +2797,10 @@ impl StoreRoot {
                     Some(digest) => Ok(oci::VerifyReport {
                         digest,
                         manifest_size: 0,
-                        flatpak_ref: Some(format!(
-                            "app/{}/{}/{}",
-                            app.app_id,
-                            orchard_core::host_ref_arch(),
-                            app.branch.as_deref().unwrap_or("stable"),
+                        flatpak_ref: Some(orchard_core::app_ref(
+                            &app.app_id,
+                            &orchard_core::host_ref_arch(),
+                            &orchard_core::canonical_branch(app.branch.as_deref()),
                         )),
                         metadata: app.metadata.clone(),
                         installed_size: None,
@@ -3105,11 +3104,8 @@ impl StoreRoot {
                         // compared: a channel's branch is the label's
                         // own business, and the client shows the
                         // channel tag it deployed from.
-                        let expected_ref = format!(
-                            "app/{}/{}/",
-                            app.app_id,
-                            orchard_core::host_ref_arch()
-                        );
+                        let expected_ref =
+                            orchard_core::app_ref(&app.app_id, &orchard_core::host_ref_arch(), "");
                         if !flatpak_ref
                             .as_deref()
                             .is_some_and(|r| r.starts_with(&expected_ref))
@@ -5815,10 +5811,7 @@ impl StoreRoot {
 
         // header: same shape as the other section headers, so the text
         // lines up; the score formats with one decimal, no float junk
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(i64::MAX);
+        let now = orchard_core::now_secs() as i64;
         let circle2_set = self.circle2();
         let ReviewsAggregate {
             average,
@@ -6953,10 +6946,7 @@ fn relative_time(secs: i64) -> String {
 }
 
 fn chrono_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    orchard_core::now_secs() as i64
 }
 
 fn render_permissions_static(metadata: &str) -> gpui::AnyElement {
@@ -10282,9 +10272,7 @@ fn send_signed(
 ) -> anyhow::Result<()> {
     let unsigned = serde_json::json!({
         "pubkey": reviewer.signer_pubkey,
-        "created_at": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs(),
+        "created_at": orchard_core::now_secs(),
         "kind": kind,
         "tags": tags,
         "content": content,
@@ -10566,7 +10554,8 @@ fn same_source(app: &StoreApp, info: &InstalledInfo, recorded: bool) -> bool {
 /// match the row's channel (same-branch updates only), both versions
 /// must be known, and the remote's strictly newer by the numeric rule.
 fn update_available(app: &StoreApp, installed: &InstalledInfo) -> bool {
-    if app.branch.as_deref().unwrap_or("stable") != installed.branch.as_deref().unwrap_or("stable")
+    if orchard_core::canonical_branch(app.branch.as_deref())
+        != orchard_core::canonical_branch(installed.branch.as_deref())
     {
         return false;
     }

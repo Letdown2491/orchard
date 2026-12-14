@@ -65,7 +65,7 @@ pub fn build(
     let installed_size = tree_size(tree)?;
     let download_size = gz_bytes.len() as u64;
 
-    let flatpak_ref = format!("app/{app_id}/{ref_arch}/{branch}");
+    let flatpak_ref = orchard_core::app_ref(app_id, ref_arch, branch);
     let config = serde_json::json!({
         "architecture": orchard_core::oci::oci_arch(ref_arch),
         "config": { "Labels": {

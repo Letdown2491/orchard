@@ -6,6 +6,11 @@
 //! absolute path joined under the cache root leaves it. Anything that
 //! fails [`is_valid_app_id`] is refused where it enters.
 
+/// Exactly 64 hex digits: a SHA-256 digest's hex, or a Nostr key's.
+pub fn is_hex64(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// flatpak's own rule for application ids (`flatpak_is_valid_name`):
 /// at most 255 bytes, at least three dot-separated elements, every
 /// element non-empty and not starting with a digit, characters from

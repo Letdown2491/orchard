@@ -499,11 +499,7 @@ pub fn iso_date(epoch_secs: i64) -> String {
 /// re-checks arrival at sort and display time: a pre-listed date
 /// starts ranking the day it arrives, no restart.
 pub fn today_iso() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    iso_date(secs as i64)
+    iso_date(crate::now_secs() as i64)
 }
 
 /// Days since the unix epoch to a `(year, month, day)` civil date:

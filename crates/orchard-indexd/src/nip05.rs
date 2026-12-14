@@ -147,11 +147,7 @@ pub fn names_match(body: &[u8], local: &str, pubkey: &str) -> bool {
     json.get("names")
         .and_then(|names| names.get(local))
         .and_then(|value| value.as_str())
-        .is_some_and(|value| {
-            value.len() == 64
-                && value.bytes().all(|b| b.is_ascii_hexdigit())
-                && value.eq_ignore_ascii_case(pubkey)
-        })
+        .is_some_and(|value| orchard_core::is_hex64(value) && value.eq_ignore_ascii_case(pubkey))
 }
 
 fn agent() -> ureq::Agent {
