@@ -92,8 +92,10 @@ permissions:
 
 jobs:
   prepare:
-    # the publish path is callable-only; push runs are validation no-ops
-    if: github.event_name == 'workflow_call'
+    # the publish path is callable-only; push runs are validation no-ops.
+    # A called workflow sees its caller's event name, so the guard asks
+    # for the required input, which only a caller can give.
+    if: inputs.manifest-path != ''
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.matrix || '{"include":[{"runner":"ubuntu-latest"}]}') }}
@@ -179,8 +181,10 @@ jobs:
 
   publish:
     needs: prepare
-    # the publish path is callable-only; push runs are validation no-ops
-    if: github.event_name == 'workflow_call'
+    # the publish path is callable-only; push runs are validation no-ops.
+    # A called workflow sees its caller's event name, so the guard asks
+    # for the required input, which only a caller can give.
+    if: inputs.manifest-path != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

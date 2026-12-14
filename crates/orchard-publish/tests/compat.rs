@@ -699,6 +699,21 @@ fn workflow_names(workflow: &str, section: &str) -> BTreeMap<String, bool> {
     names
 }
 
+/// A called workflow gets its caller's `github` context, so a guard on
+/// the event name skips every job for every caller, and looks green.
+#[test]
+fn the_reusable_workflow_runs_for_its_callers() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/orchard-publish.yml");
+    let workflow = std::fs::read_to_string(path).unwrap();
+    assert!(!workflow.contains("github.event_name"));
+    let guards = workflow
+        .lines()
+        .filter(|line| *line == "    if: inputs.manifest-path != ''")
+        .count();
+    assert_eq!(guards, 2, "both jobs need the guard");
+}
+
 /// Callers name these in their own repositories, where we cannot
 /// update them: none may disappear, and nothing new may be required.
 #[test]
