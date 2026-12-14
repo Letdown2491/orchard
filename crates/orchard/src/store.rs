@@ -1261,14 +1261,16 @@ impl StoreRoot {
             }
         }
         self.ensure_fetched(urls, cx);
-        // pre-install data: for reviewed apps the remote serves the
-        // manifest and sizes of the commit that would install; for
-        // publisher apps the artifact itself is read (digest check plus
-        // sandbox labels in one manifest fetch)
+        // the offered build's data, installed or not: for reviewed apps
+        // the remote serves the manifest and sizes of the commit that
+        // would install; for publisher apps the artifact itself is read
+        // (digest check plus sandbox labels in one manifest fetch). An
+        // installed app needs it too: its page and its Update confirm
+        // show the offered build's permissions, and the sandbox can't
+        // always read the installed copy's
         let source = self.find_app(app_id).map(|a| a.source);
-        let not_installed = !self.is_installed(app_id);
         match source {
-            Some(Source::Reviewed) if not_installed => {
+            Some(Source::Reviewed) => {
                 let channel = self
                     .find_app(app_id)
                     .map(|a| self.channel_for(a.remote.as_deref()));
@@ -1276,8 +1278,8 @@ impl StoreRoot {
                     self.ensure_remote_data(app_id, &channel, cx);
                 }
             }
-            Some(Source::Publisher) if not_installed => self.ensure_publisher_data(app_id, cx),
-            _ => {}
+            Some(Source::Publisher) => self.ensure_publisher_data(app_id, cx),
+            None => {}
         }
         self.ensure_reviews(cx);
         cx.notify();
