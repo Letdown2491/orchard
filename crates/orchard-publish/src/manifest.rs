@@ -146,6 +146,37 @@ pub fn load(path: &Path) -> Result<Manifest> {
     if manifest.release.version.is_empty() {
         bail!("manifest: release.version is required");
     }
+    // what every reader drops is refused here, before anything is
+    // built, pushed or signed: a listing that appears nowhere, or loses
+    // its links, is not a successful publish
+    if !orchard_core::is_valid_app_id(&manifest.app.id) {
+        bail!(
+            "manifest: app.id {:?} is not a valid flatpak app id (reverse-DNS, like org.example.App)",
+            manifest.app.id
+        );
+    }
+    let app = &manifest.app;
+    for (field, url) in [("app.homepage", &app.homepage), ("app.icon", &app.icon)] {
+        if let Some(url) = url
+            && orchard_core::web_link(url).is_none()
+        {
+            bail!("manifest: {field} {url:?} must be an http(s) web address");
+        }
+    }
+    if let Some(url) = app
+        .screenshots
+        .iter()
+        .find(|url| orchard_core::web_link(url).is_none())
+    {
+        bail!("manifest: app.screenshots entry {url:?} must be an http(s) web address");
+    }
+    if let Some(url) = &app.repository
+        && orchard_core::repository_link(url).is_none()
+    {
+        bail!(
+            "manifest: app.repository {url:?} must be an http(s) web address or a nostr:// git repository"
+        );
+    }
     // tag and label must agree: the release channel is what the client
     // shows and the flatpak branch is what it deploys, so a declared
     // branch that contradicts the channel fails before anything is
@@ -187,6 +218,56 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_what_readers_would_drop() {
+        let dir = std::env::temp_dir().join(format!("orchard-refuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.toml");
+        let attempt = |id: &str, extra: &str| {
+            std::fs::write(
+                &path,
+                format!(
+                    "[app]\nid = \"{id}\"\nname = \"App\"\nsummary = \"s\"\n{extra}\n[release]\nversion = \"1.0.0\"\nruntime = \"org.freedesktop.Platform/x86_64/25.08\"\n\n[artifact]\ntree = \"tree\"\n"
+                ),
+            )
+            .unwrap();
+            load(&path).map(|_| ()).map_err(|err| err.to_string())
+        };
+        assert!(attempt("com.example.App", "").is_ok());
+        assert!(
+            attempt(
+                "com.example.App",
+                "repository = \"nostr://npub1abc/relay.ngit.dev/app\""
+            )
+            .is_ok()
+        );
+        assert!(attempt("not an id", "").unwrap_err().contains("app.id"));
+        assert!(
+            attempt("com.example.App", "homepage = \"javascript:alert(1)\"")
+                .unwrap_err()
+                .contains("app.homepage")
+        );
+        assert!(
+            attempt("com.example.App", "icon = \"file:///etc/passwd\"")
+                .unwrap_err()
+                .contains("app.icon")
+        );
+        assert!(
+            attempt(
+                "com.example.App",
+                "screenshots = [\"https://ok.example/a.png\", \"ftp://x/b.png\"]"
+            )
+            .unwrap_err()
+            .contains("screenshots")
+        );
+        assert!(
+            attempt("com.example.App", "repository = \"git@github.com:o/r.git\"")
+                .unwrap_err()
+                .contains("app.repository")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn parses_and_resolves_relative_paths() {

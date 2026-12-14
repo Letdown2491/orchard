@@ -19,7 +19,7 @@
 //! verified (id hash + Schnorr signature), accumulated, and projected into
 //! Orchard's [`CatalogFile`]. The relay transport lives elsewhere.
 
-use orchard_core::web_link;
+use orchard_core::{repository_link, web_link};
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -124,18 +124,6 @@ struct Listing {
     platforms: Vec<String>,
     repository: Option<String>,
     homepage: Option<String>,
-}
-
-/// A listing's repository as a web link. A git repository on Nostr
-/// (`nostr://<npub>/<relay>/<name>`, as ngit writes it) opens in
-/// gitworkshop.dev's web view, as other ngit listings already link it,
-/// rather than in whatever handles `nostr:` on the reader's machine.
-fn repository_link(url: &str) -> Option<String> {
-    let link = match url.strip_prefix("nostr://") {
-        Some(path) => format!("https://gitworkshop.dev/{path}"),
-        None => url.to_string(),
-    };
-    web_link(&link).is_some().then_some(link)
 }
 
 /// How far ahead of this clock an event may be dated: room for a

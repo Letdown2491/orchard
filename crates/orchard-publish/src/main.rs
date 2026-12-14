@@ -378,7 +378,7 @@ fn run() -> Result<()> {
             .app
             .repository
             .as_deref()
-            .and_then(proof::github_repo)
+            .and_then(orchard_core::proof::github_repo)
             .context("--prove requires a GitHub repository URL")?;
         let token = std::env::var("GITHUB_TOKEN").context("--prove requires GITHUB_TOKEN")?;
         proof::write_proof(&repo, &keys.get_public_key()?.to_bech32()?, &token)?;

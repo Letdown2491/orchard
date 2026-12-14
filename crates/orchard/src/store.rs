@@ -1493,7 +1493,7 @@ impl StoreRoot {
             if self.repo_proofs.contains_key(&repo) || self.repo_proof_fetching.contains(&repo) {
                 continue;
             }
-            let Some(url) = proof_url(&repo) else {
+            let Some(url) = orchard_core::proof::proof_url(&repo) else {
                 // a forge we cannot derive a proof URL for is a
                 // recorded miss: unverified, not retried per frame
                 self.repo_proofs.insert(repo, None);
@@ -10067,38 +10067,6 @@ fn verify_nip05(claim: &str, pubkey: &str) -> bool {
     claim_matches_record(&format!("https://{domain}"), &local, pubkey)
 }
 
-/// The forge raw URL for a repository's proof file, derived from the
-/// repository tag itself: claiming the repo means hosting the proof
-/// at the forge's URL, so the tag stops being a free claim. GitHub
-/// today (`HEAD` resolves the default branch); other forges are
-/// unverified, never a guess.
-fn proof_url(repository: &str) -> Option<String> {
-    let rest = repository
-        .strip_prefix("https://")
-        .or_else(|| repository.strip_prefix("http://"))?;
-    let rest = rest.strip_prefix("www.").unwrap_or(rest);
-    let rest = rest.strip_prefix("github.com/")?;
-    let rest = rest.trim_end_matches('/');
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    // exactly owner/repo, in GitHub's own characters: the link a
-    // reader clicks must be the repository whose proof was checked,
-    // and `..` or an encoded dot would make them two
-    let (owner, repo) = rest.split_once('/')?;
-    let name = |part: &str| {
-        !part.is_empty()
-            && !part.starts_with('.')
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
-    if !name(owner) || !name(repo) {
-        return None;
-    }
-    Some(format!(
-        "https://raw.githubusercontent.com/{owner}/{repo}/HEAD/orchard.txt"
-    ))
-}
-
 /// Fetch the proof file and parse it through the shared format,
 /// converting every token to the hex form events carry (npub lines
 /// decode through the nostr codec; a broken bech32 string fails its
@@ -10634,7 +10602,7 @@ mod tests {
             ("https://www.www.github.com/owner/app", None),
             ("https://gitlab.com/owner/app", None),
         ] {
-            assert_eq!(proof_url(link), expected, "{link}");
+            assert_eq!(orchard_core::proof::proof_url(link), expected, "{link}");
         }
     }
 

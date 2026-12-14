@@ -45,6 +45,39 @@ fn is_hex(line: &str) -> bool {
     line.len() == 64 && line.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// The `owner/repo` a repository link names when it is exactly a GitHub
+/// repository: the proof target for the publisher, and the repository
+/// whose proof the app checks. Exactly owner and repo, in GitHub's own
+/// characters, so the link a reader clicks is the repository whose
+/// proof was checked (`..`, an encoded dot or a `/tree/main` path would
+/// make them two). Other forges have no proof path yet.
+pub fn github_repo(repository: &str) -> Option<String> {
+    let rest = repository
+        .strip_prefix("https://")
+        .or_else(|| repository.strip_prefix("http://"))?;
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    let rest = rest.strip_prefix("github.com/")?;
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let (owner, repo) = rest.split_once('/')?;
+    let name = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (name(owner) && name(repo)).then(|| format!("{owner}/{repo}"))
+}
+
+/// Where a repository's proof file is read: GitHub's raw host, with
+/// `HEAD` resolving the default branch. None for anything but exactly
+/// a GitHub repository (see [`github_repo`]).
+pub fn proof_url(repository: &str) -> Option<String> {
+    github_repo(repository)
+        .map(|repo| format!("https://raw.githubusercontent.com/{repo}/HEAD/orchard.txt"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,26 +11,6 @@
 
 use anyhow::{Context as _, Result, anyhow, bail};
 
-/// The `owner/repo` a manifest's repository tag names, when it is a
-/// github repo: the proof target. Other forges have no proof path
-/// yet, and pretending would be a guess.
-pub fn github_repo(repository: &str) -> Option<String> {
-    let rest = repository
-        .strip_prefix("https://")
-        .or_else(|| repository.strip_prefix("http://"))?
-        .trim_start_matches("www.");
-    let rest = rest.strip_prefix("github.com/")?;
-    let rest = rest.trim_end_matches('/');
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    let mut parts = rest.split('/');
-    let owner = parts.next()?.trim();
-    let repo = parts.next()?.trim().trim_end_matches(".git");
-    if owner.is_empty() || repo.is_empty() {
-        return None;
-    }
-    Some(format!("{owner}/{repo}"))
-}
-
 /// The proof file: a human header plus the keys, one per line. The
 /// npub form is written (what the UI shows, and bech32 carries a
 /// checksum); the client's parser accepts hex and npub alike.
