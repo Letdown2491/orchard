@@ -29,6 +29,20 @@ pub fn host_platform() -> String {
     format!("linux-{}", std::env::consts::ARCH)
 }
 
+/// Where indexd listens: the client's own, and a hosted one behind its
+/// reverse proxy.
+pub const INDEXD_PORT: u16 = 7780;
+
+/// The deploy branch of a channel or branch name: `stable`, `main` and
+/// no name mean the stable branch; anything else names its own. The
+/// publisher signs by this rule and the client resolves by it.
+pub fn canonical_branch(name: Option<&str>) -> String {
+    match name {
+        None | Some("stable") | Some("main") => "stable".into(),
+        Some(other) => other.to_string(),
+    }
+}
+
 /// The host architecture alone (`x86_64`, `aarch64`), as it appears
 /// inside a flatpak ref.
 pub fn host_ref_arch() -> String {

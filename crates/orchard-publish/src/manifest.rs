@@ -91,16 +91,6 @@ fn default_channel() -> String {
     "stable".into()
 }
 
-/// The canonical deploy branch of a channel or branch name: `stable`
-/// and `main` (and no name) mean the stable branch; anything else
-/// names its own branch.
-pub fn canonical_branch(name: Option<&str>) -> String {
-    match name {
-        None | Some("stable") | Some("main") => "stable".into(),
-        Some(other) => other.to_string(),
-    }
-}
-
 fn default_arch() -> String {
     "linux-x86_64".into()
 }
@@ -132,7 +122,7 @@ impl Manifest {
     /// The flatpak branch this run's artifact deploys at: the declared
     /// branch, else the channel's canonical branch.
     pub fn deploy_branch(&self) -> String {
-        canonical_branch(
+        orchard_core::canonical_branch(
             self.release
                 .branch
                 .as_deref()
@@ -161,7 +151,8 @@ pub fn load(path: &Path) -> Result<Manifest> {
     // branch that contradicts the channel fails before anything is
     // built or pushed
     if let Some(branch) = &manifest.release.branch
-        && canonical_branch(Some(branch)) != canonical_branch(Some(&manifest.release.channel))
+        && orchard_core::canonical_branch(Some(branch))
+            != orchard_core::canonical_branch(Some(&manifest.release.channel))
     {
         bail!(
             "manifest: release.branch {:?} does not match release.channel {:?}",

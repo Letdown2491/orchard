@@ -27,7 +27,7 @@ client, not a gatekeeper.**
 | Rendezvous relays | A small, public, versioned relay set; every publisher's manifest must include the Orchard-run relay (`wss://relay.orchard.rocks`), enforced by orchard-publish |
 | Identity for publishing | NIP-46 remote signer; the client never sees a secret key, the signer's pubkey is the identity |
 | Reviews | One per identity per app (kind 30065, parameterized replaceable); editing is republishing, the composer pre-fills an existing review |
-| App id ownership | Decided 2026-12-07 (issue #10), ships in 0.6.0. One owner per app id, proven from the id itself (repository proof for `io.github.<account>.*`, an app-id file on the domain for other ids), with first received as the fallback; non-owners are hidden. Rules in "App id ownership" under Trust without review |
+| App id ownership | Decided 2026-12-07 (issue #10), ships in 0.7.0. One owner per app id, proven from the id itself (repository proof for `io.github.<account>.*`, an app-id file on the domain for other ids), with first received as the fallback; non-owners are hidden. Rules in "App id ownership" under Trust without review |
 | Confirmations | One confirm modal for every consequential action (install, update, remove, job cancel, settings clears); no two-press arming, nothing configurable |
 | Update checks | The launch check is unconditional (every session, whatever the setting says); the cadence only picks the repeats: Off, Hourly, Daily (default) |
 | Update affordance | No "Update available" badge: the Update button wears the amber itself, on rows and the app page; a publisher-key change is a banner on the page and a line in the confirm modal |
@@ -237,7 +237,7 @@ Zapstore publishers readable on Orchard day one:
 7. **Honest permissions:** read from the artifact itself, human-readable grants with
    risk levels. The sandbox is the mitigation for permissionlessness.
 
-### App id ownership (decided 2026-12-07, issue #10; ships in 0.6.0)
+### App id ownership (decided 2026-12-07, issue #10; ships in 0.7.0)
 
 Any key can list any app id, so every app id needs exactly one owner, decided the same way by the client and the hosted indexer. The rule lives once, in `orchard-nostr`.
 
@@ -405,7 +405,7 @@ sandbox; bump the pin with the runtime the publish manifest targets, and wipe
 
 ## Risks / open questions
 
-- App id ownership (decided 2026-12-07, see Trust without review; ships in 0.6.0). Residual risks: an unproven id belongs to whoever is received first until someone proves it, and the hosted remote's plain flatpak users follow whatever owner the indexer resolves.
+- App id ownership (decided 2026-12-07, see Trust without review; ships in 0.7.0). Residual risks: an unproven id belongs to whoever is received first until someone proves it, and the hosted remote's plain flatpak users follow whatever owner the indexer resolves.
 - GPUI on Linux is its youngest backend; API churns. Pin the exact version (`=0.3.0`); watch signatures.
 - Review spam / sybil resistance: executed defenses are in Trust without review; the
   residual is accepted: a fresh client with no circle can still be flooded with noise,

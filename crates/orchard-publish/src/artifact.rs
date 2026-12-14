@@ -23,7 +23,6 @@ use base64::Engine as _;
 
 use orchard_core::oci::sha256_digest;
 
-const MEDIA_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const MEDIA_CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 const MEDIA_LAYER: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
 
@@ -68,7 +67,7 @@ pub fn build(
 
     let flatpak_ref = format!("app/{app_id}/{ref_arch}/{branch}");
     let config = serde_json::json!({
-        "architecture": arch_to_docker(ref_arch),
+        "architecture": orchard_core::oci::oci_arch(ref_arch),
         "config": { "Labels": {
             "org.flatpak.ref": flatpak_ref,
             "org.flatpak.metadata": metadata_ini,
@@ -94,7 +93,7 @@ pub fn build(
 
     let manifest = serde_json::json!({
         "schemaVersion": 2,
-        "mediaType": MEDIA_MANIFEST,
+        "mediaType": orchard_core::oci_asset::MIME,
         "config": {
             "mediaType": MEDIA_CONFIG,
             "digest": config_digest,
@@ -130,7 +129,7 @@ pub fn build(
         serde_json::to_vec_pretty(&serde_json::json!({
             "schemaVersion": 2,
             "manifests": [{
-                "mediaType": MEDIA_MANIFEST,
+                "mediaType": orchard_core::oci_asset::MIME,
                 "digest": manifest_digest,
                 "size": manifest_size,
             }],
@@ -361,15 +360,6 @@ fn walk(path: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(all)
-}
-
-/// Flatpak image configs use Docker's arch names: `amd64`, `arm64`.
-fn arch_to_docker(ref_arch: &str) -> String {
-    match ref_arch {
-        "x86_64" => "amd64".into(),
-        "aarch64" => "arm64".into(),
-        other => other.into(),
-    }
 }
 
 use flate2::GzBuilder;

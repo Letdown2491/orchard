@@ -504,7 +504,7 @@ pub fn download_layout(location: &Location, pinned: Option<&str>, dest: &Path) -
         let index = serde_json::json!({
             "schemaVersion": 2,
             "manifests": [{
-                "mediaType": parsed["mediaType"].as_str().unwrap_or(MEDIA_MANIFEST_OCI),
+                "mediaType": parsed["mediaType"].as_str().unwrap_or(crate::oci_asset::MIME),
                 "digest": digest,
                 "size": manifest_bytes.len(),
             }],
@@ -587,10 +587,6 @@ fn save_blob(response: ureq::Response, url: &str, digest: &str, blobs: &Path) ->
     Ok(())
 }
 
-/// The OCI manifest media type, the default `index.json` entry type
-/// (ghcr serves these; a docker-typed manifest keeps its own string).
-const MEDIA_MANIFEST_OCI: &str = "application/vnd.oci.image.manifest.v1+json";
-
 fn finish_registry_report(
     fetch: &mut RegistryFetch<'_>,
     base: &str,
@@ -614,8 +610,25 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// Split `<registry>/<repo>`, with an optional scheme in front, into the
+/// registry's base URL and the repository. The URL a publisher pushes
+/// to and the one it signs both come from here.
+pub fn split_registry(registry_repo: &str) -> Result<(String, &str)> {
+    let (scheme, rest) = match registry_repo.split_once("://") {
+        Some((scheme @ ("http" | "https"), rest)) => (Some(scheme), rest),
+        Some((scheme, _)) => bail!("registry scheme {scheme} is not http or https"),
+        None => (None, registry_repo),
+    };
+    match rest.split_once('/') {
+        Some((registry, repository)) if !registry.is_empty() && !repository.is_empty() => {
+            Ok((registry_base(registry, scheme), repository))
+        }
+        _ => bail!("registry must be <registry>/<repo>, e.g. ghcr.io/owner/app"),
+    }
+}
+
 /// Local registries speak plain http; everything else is https.
-fn registry_base(registry: &str, scheme: Option<&str>) -> String {
+pub fn registry_base(registry: &str, scheme: Option<&str>) -> String {
     let scheme = scheme.map(str::to_string).unwrap_or_else(|| {
         let local = registry.starts_with("localhost:")
             || registry.starts_with("127.0.0.1:")
@@ -775,13 +788,77 @@ pub fn token_from_challenge(
     repository: &str,
     client_id: &str,
 ) -> Result<String> {
+    let (realm, token_url) = token_endpoint(challenge, repository, client_id)?;
+    fetch_token(agent, &realm, &token_url, None)
+}
+
+/// [`token_from_challenge`] for a publisher, who needs to write. The
+/// scope is always the repository's `pull,push`: a challenge's own names
+/// reading at most, and ghcr's names a placeholder repository.
+///
+/// `credentials` (a user and an `Authorization` header) go to the realm
+/// the registry names, so it has the same gate as every other realm:
+/// https, or http on loopback. The one exception is a registry the
+/// publisher chose to reach over plain http, on that registry's own host.
+pub fn push_token_from_challenge(
+    agent: &ureq::Agent,
+    base: &str,
+    challenge: &str,
+    repository: &str,
+    client_id: &str,
+    credentials: Option<(&str, &str)>,
+) -> Result<String> {
+    let user = credentials.map(|(user, _)| user);
+    let (realm, token_url) = push_token_endpoint(base, challenge, repository, client_id, user)?;
+    fetch_token(agent, &realm, &token_url, credentials.map(|(_, auth)| auth))
+}
+
+/// The pure half of [`push_token_from_challenge`].
+fn push_token_endpoint(
+    base: &str,
+    challenge: &str,
+    repository: &str,
+    client_id: &str,
+    user: Option<&str>,
+) -> Result<(String, String)> {
+    let Challenge { realm, service, .. } = parse_challenge(challenge)?;
+    let host = |url: &str| -> Option<String> {
+        let rest = url.strip_prefix("http://")?;
+        Some(rest.split(['/', '?', '#']).next()?.to_string())
+    };
+    let same_plain_host = host(base).is_some() && host(base) == host(&realm);
+    if !fetchable_url(&realm) && !same_plain_host {
+        bail!("token realm {realm} is not an endpoint this process may fetch");
+    }
+    let scope = format!("repository:{repository}:pull,push");
+    let mut query = vec![
+        ("service", service.as_deref().unwrap_or("")),
+        ("scope", &scope),
+        ("client_id", client_id),
+    ];
+    if let Some(user) = user {
+        query.push(("account", user));
+    }
+    let token_url = token_url(&realm, &query);
+    Ok((realm, token_url))
+}
+
+fn fetch_token(
+    agent: &ureq::Agent,
+    realm: &str,
+    token_url: &str,
+    authorization: Option<&str>,
+) -> Result<String> {
     use std::io::Read as _;
     const TOKEN_RESPONSE_CAP: u64 = 64 * 1024;
-    let (realm, token_url) = token_endpoint(challenge, repository, client_id)?;
-    let response = agent
-        .get(&token_url)
+    let mut request = agent
+        .get(token_url)
         .set("Accept", "application/json")
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(30));
+    if let Some(authorization) = authorization {
+        request = request.set("Authorization", authorization);
+    }
+    let response = request
         .call()
         .with_context(|| format!("GET token endpoint {realm}"))?;
     let mut body = Vec::new();
@@ -932,44 +1009,70 @@ pub fn token_endpoint(
     repository: &str,
     client_id: &str,
 ) -> Result<(String, String)> {
-    let mut realm = None;
-    let mut service = None;
-    let mut scope = Some(format!("repository:{repository}:pull"));
-    // key="value" pairs; the scheme word and the first pair share the
-    // first comma segment ("Bearer realm=\"...\""), so drop the scheme
-    // word rather than the segment
-    for (index, part) in challenge.split(',').enumerate() {
-        let part = if index == 0 {
-            match part.trim().split_once(char::is_whitespace) {
-                Some((_scheme, rest)) => rest,
-                None => continue,
-            }
-        } else {
-            part.trim()
-        };
-        let (key, value) = part
-            .split_once('=')
-            .ok_or_else(|| anyhow!("malformed WWW-Authenticate entry {part:?}"))?;
-        let value = value.trim_matches('"');
-        match key.trim() {
-            "realm" => realm = Some(value.to_string()),
-            "service" => service = Some(value.to_string()),
-            "scope" => scope = Some(value.to_string()),
-            _ => {}
-        }
-    }
-    let realm = realm.ok_or_else(|| anyhow!("WWW-Authenticate without realm: {challenge:?}"))?;
+    let Challenge {
+        realm,
+        service,
+        scope,
+    } = parse_challenge(challenge)?;
     // the realm is a URL a challenge (ultimately a third party)
     // nominated: apply the same fetch gate as every other
     // publisher-chosen URL before the process dials it
     if !fetchable_url(&realm) {
         bail!("token realm {realm} is not an endpoint this process may fetch");
     }
-    let query: &[(&str, &str)] = &[
-        ("service", service.as_deref().unwrap_or("")),
-        ("scope", scope.as_deref().unwrap_or("")),
-        ("client_id", client_id),
-    ];
+    let scope = scope.unwrap_or_else(|| format!("repository:{repository}:pull"));
+    let token_url = token_url(
+        &realm,
+        &[
+            ("service", service.as_deref().unwrap_or("")),
+            ("scope", &scope),
+            ("client_id", client_id),
+        ],
+    );
+    Ok((realm, token_url))
+}
+
+struct Challenge {
+    realm: String,
+    service: Option<String>,
+    scope: Option<String>,
+}
+
+/// `Bearer realm="…",service="…",scope="…"`. A quoted value may hold
+/// commas (`scope="repository:a/b:pull,push"`).
+fn parse_challenge(challenge: &str) -> Result<Challenge> {
+    let (mut realm, mut service, mut scope) = (None, None, None);
+    let (scheme, rest) = challenge
+        .trim()
+        .split_once(char::is_whitespace)
+        .ok_or_else(|| anyhow!("WWW-Authenticate without realm: {challenge:?}"))?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        bail!("the registry asks for {scheme} authentication, and only Bearer is supported");
+    }
+    let mut quoted = false;
+    for part in rest.split(|c: char| {
+        quoted ^= c == '"';
+        c == ',' && !quoted
+    }) {
+        let (key, value) = part
+            .split_once('=')
+            .ok_or_else(|| anyhow!("malformed WWW-Authenticate entry {part:?}"))?;
+        let value = value.trim().trim_matches('"').to_string();
+        match key.trim() {
+            "realm" => realm = Some(value),
+            "service" => service = Some(value),
+            "scope" => scope = Some(value),
+            _ => {}
+        }
+    }
+    Ok(Challenge {
+        realm: realm.ok_or_else(|| anyhow!("WWW-Authenticate without realm: {challenge:?}"))?,
+        service,
+        scope,
+    })
+}
+
+fn token_url(realm: &str, query: &[(&str, &str)]) -> String {
     let encoded: Vec<String> = query
         .iter()
         .map(|(key, value)| {
@@ -980,8 +1083,7 @@ pub fn token_endpoint(
             )
         })
         .collect();
-    let token_url = format!("{}?{}", realm, encoded.join("&"));
-    Ok((realm, token_url))
+    format!("{realm}?{}", encoded.join("&"))
 }
 
 /// One `application/x-www-form-urlencoded` component: everything
@@ -999,13 +1101,29 @@ fn form_encode_component(value: &str) -> String {
     out
 }
 
-/// Architecture aliases flatpak and OCI use for the same machine.
-fn arch_names() -> Vec<&'static str> {
-    match std::env::consts::ARCH {
-        "x86_64" => vec!["amd64", "x86_64"],
-        "aarch64" => vec!["arm64", "aarch64"],
-        other => vec![other],
-    }
+/// Flatpak's and OCI's names for the machines this catalog serves.
+const ARCHES: [(&str, &str); 2] = [("x86_64", "amd64"), ("aarch64", "arm64")];
+
+/// The OCI name of a flatpak arch; one without a pair keeps its name.
+pub fn oci_arch(flatpak: &str) -> &str {
+    ARCHES
+        .iter()
+        .find(|(name, _)| *name == flatpak)
+        .map_or(flatpak, |(_, oci)| oci)
+}
+
+/// The flatpak name of an arch, given either name.
+pub fn flatpak_arch(name: &str) -> Option<&'static str> {
+    ARCHES
+        .iter()
+        .find(|(flatpak, oci)| *flatpak == name || *oci == name)
+        .map(|(flatpak, _)| *flatpak)
+}
+
+/// Both names of the machine we run on.
+fn arch_names() -> [&'static str; 2] {
+    let host = std::env::consts::ARCH;
+    [oci_arch(host), host]
 }
 
 fn entry_arch(entry: &serde_json::Value) -> Option<&str> {
@@ -1377,8 +1495,112 @@ mod tests {
             "{url}"
         );
 
+        // a comma inside a quoted value belongs to the value
+        let (_, url) = token_endpoint(
+            "Bearer realm=\"https://r.example/token\",scope=\"repository:a/b:pull,push\",service=\"r\"",
+            "a/b",
+            "c",
+        )
+        .unwrap();
+        assert!(
+            url.contains("scope=repository%3Aa%2Fb%3Apull%2Cpush"),
+            "{url}"
+        );
+        assert!(url.contains("service=r"), "{url}");
+
         // a challenge without a realm is a hard error
         assert!(token_endpoint("Bearer service=\"x\"", "owner/repo", "c").is_err());
+    }
+
+    #[test]
+    fn only_bearer_challenges_are_answered() {
+        assert!(parse_challenge("Basic realm=\"https://r.example\"").is_err());
+        assert!(parse_challenge("Bearer").is_err());
+        assert!(parse_challenge("bearer realm=\"https://r.example\"").is_ok());
+    }
+
+    /// The registry's own scope would only let a publisher read.
+    #[test]
+    fn a_push_asks_to_write_to_its_own_repository() {
+        let (realm, url) = push_token_endpoint(
+            "https://ghcr.io",
+            "Bearer realm=\"https://ghcr.io/token\",service=\"ghcr.io\",scope=\"repository:user/image:pull\"",
+            "owner/app",
+            "c",
+            Some("a b"),
+        )
+        .unwrap();
+        assert_eq!(realm, "https://ghcr.io/token");
+        assert!(
+            url.contains("scope=repository%3Aowner%2Fapp%3Apull%2Cpush&"),
+            "{url}"
+        );
+        assert!(!url.contains("user%2Fimage"), "{url}");
+        assert!(url.ends_with("account=a%20b"), "{url}");
+    }
+
+    /// The realm receives the publisher's password.
+    #[test]
+    fn push_credentials_go_nowhere_unencrypted_but_the_chosen_registry() {
+        let realm_allowed = |base: &str, realm: &str| {
+            let challenge = format!("Bearer realm=\"{realm}\"");
+            push_token_endpoint(base, &challenge, "a/b", "c", None).is_ok()
+        };
+        assert!(realm_allowed(
+            "https://docker.io",
+            "https://auth.docker.io/token"
+        ));
+        assert!(realm_allowed(
+            "http://127.0.0.1:5000",
+            "http://127.0.0.1:5001/token"
+        ));
+        // a home registry its owner reaches over plain http
+        assert!(realm_allowed(
+            "http://nas.lan:5000",
+            "http://nas.lan:5000/token"
+        ));
+        assert!(!realm_allowed(
+            "http://nas.lan:5000",
+            "http://other.lan/token"
+        ));
+        assert!(!realm_allowed("https://ghcr.io", "http://ghcr.io/token"));
+        assert!(!realm_allowed("https://ghcr.io", "file:///etc/passwd"));
+    }
+
+    #[test]
+    fn split_registry_takes_every_form_a_publisher_may_write() {
+        for (given, base, repository) in [
+            ("ghcr.io/owner/app", "https://ghcr.io", "owner/app"),
+            ("localhost:5000/app", "http://localhost:5000", "app"),
+            (
+                "https://localhost:5000/app",
+                "https://localhost:5000",
+                "app",
+            ),
+            ("http://nas.lan:5000/a/b", "http://nas.lan:5000", "a/b"),
+        ] {
+            assert_eq!(
+                split_registry(given).unwrap(),
+                (base.to_string(), repository)
+            );
+        }
+        for bad in ["ghcr.io", "ghcr.io/", "/app", "ftp://host/app"] {
+            assert!(split_registry(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn arch_names_pair_up_both_ways() {
+        assert_eq!(
+            (oci_arch("x86_64"), oci_arch("aarch64")),
+            ("amd64", "arm64")
+        );
+        assert_eq!(oci_arch("riscv64"), "riscv64");
+        for name in ["amd64", "x86_64"] {
+            assert_eq!(flatpak_arch(name), Some("x86_64"));
+        }
+        assert_eq!(flatpak_arch("arm64"), Some("aarch64"));
+        assert_eq!(flatpak_arch("riscv64"), None);
     }
 
     #[test]

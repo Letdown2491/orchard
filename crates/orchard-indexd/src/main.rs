@@ -97,7 +97,7 @@ async fn main() -> anyhow::Result<()> {
 
     let addr: std::net::SocketAddr = listen
         .or_else(|| std::env::var("ORCHARD_INDEXD_ADDR").ok())
-        .unwrap_or_else(|| "127.0.0.1:7780".to_string())
+        .unwrap_or_else(|| format!("127.0.0.1:{}", orchard_core::INDEXD_PORT))
         .parse()?;
     if let Some(relays) = &relays {
         // resolve_set reads ORCHARD_RELAYS ahead of the settings file,

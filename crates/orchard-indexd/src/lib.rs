@@ -38,7 +38,6 @@ use orchard_core::model::{CatalogApp, CatalogFile};
 pub const ANNOTATION_FLATPAK_REF: &str = "org.flatpak.ref";
 
 const INDEX_MEDIA_TYPE: &str = "application/vnd.oci.image.index.v1+json";
-const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 
 /// The document served at `GET /index/<arch>`: an OCI image index whose
 /// entries are the Flatpak apps this catalog serves.
@@ -69,7 +68,7 @@ impl IndexEntry {
         let mut annotations = std::collections::BTreeMap::new();
         annotations.insert(ANNOTATION_FLATPAK_REF.to_string(), flatpak_ref.to_string());
         Self {
-            media_type: MANIFEST_MEDIA_TYPE.to_string(),
+            media_type: orchard_core::oci_asset::MIME.to_string(),
             digest,
             size,
             annotations,
@@ -757,7 +756,7 @@ async fn web_detail(
     let base = state
         .public_url
         .clone()
-        .unwrap_or_else(|| "http://127.0.0.1:7780".to_string());
+        .unwrap_or_else(|| format!("http://127.0.0.1:{}", orchard_core::INDEXD_PORT));
     let body = web::detail_page(&base, &rows[0], &rows[1..], &reviews);
     web_response(headers.get(header::IF_NONE_MATCH), body)
 }
@@ -870,19 +869,6 @@ pub struct FlatpakOciIndexImage {
     tags: Vec<String>,
 }
 
-/// flatpak's `flatpak_arch_to_oci_arch`, backwards: the catalog's
-/// platform tags use flatpak arches, the index/static query filters by
-/// OCI arch.
-fn oci_arch_to_flatpak_arch(oci: &str) -> Option<&'static str> {
-    match oci {
-        "amd64" => Some("x86_64"),
-        "arm64" => Some("aarch64"),
-        "x86_64" => Some("x86_64"),
-        "aarch64" => Some("aarch64"),
-        _ => None,
-    }
-}
-
 /// The registry host and repository path of an artifact `location`
 /// (`http(s)://host/v2/<name>/manifests/<digest>`). None for the other
 /// location shapes (http manifest URLs, local layouts), which have no
@@ -922,7 +908,7 @@ async fn index_static(
 ) -> impl IntoResponse {
     let want_arch = query
         .get("architecture")
-        .and_then(|a| oci_arch_to_flatpak_arch(a).map(|s| s.to_string()));
+        .and_then(|a| orchard_core::oci::flatpak_arch(a).map(|s| s.to_string()));
 
     // Group one image per (repository, architecture), each from the
     // catalog as that architecture sees it: its own ref and digest.
@@ -967,7 +953,7 @@ async fn index_static(
                 .or_default()
                 .push(FlatpakOciIndexImage {
                     digest: digest.clone(),
-                    mediatype: MANIFEST_MEDIA_TYPE.to_string(),
+                    mediatype: orchard_core::oci_asset::MIME.to_string(),
                     os: "linux".to_string(),
                     architecture: arch.to_string(),
                     annotations: Default::default(),

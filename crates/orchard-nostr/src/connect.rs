@@ -25,6 +25,12 @@ use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
 /// user has to pick up their device and approve.
 const SIGN_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What the client asks a signer for: reviews and profile metadata,
+/// nothing else.
+pub fn review_permissions() -> String {
+    format!("sign_event:{},sign_event:0", crate::KIND_REVIEW)
+}
+
 /// The `nostrconnect://` pairing URI: the ephemeral client key, the
 /// relay both ends must reach, who is asking, and the narrow signing
 /// scope requested. The secret must echo back in the connect
@@ -256,7 +262,7 @@ mod tests {
             "wss://relay.nip46.com",
             "Orchard",
             "https://github.com/Letdown2491/orchard",
-            "sign_event:30065,sign_event:0",
+            &review_permissions(),
             "abcd1234",
         )
         .unwrap();

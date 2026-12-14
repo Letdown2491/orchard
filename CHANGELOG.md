@@ -6,6 +6,7 @@
 - **Apps install on flatpak older than 1.17 (issue #43).** Those versions, such as Ubuntu 26.04's 1.16, can't install from an image file, so Orchard now installs through its own built-in remote there. It first checks that the remote offers exactly the version the publisher signed, and changes nothing if it doesn't.
 - **Fixed: `flatpak update` could miss a new release for a while.** The remote didn't tell flatpak to check for changes, so it kept using an old copy of the app list and said "Nothing to do". This affects the built-in remote and apps.orchard.rocks.
 - **Fixed: apps.orchard.rocks offered ARM computers the Intel version of every app (issue #47).** Each architecture is now listed with its own builds, so `flatpak install` from the hosted remote can work on aarch64.
+- **Publishing: registry sign-in follows the same rules as the app (issue #27).** The publisher had its own copy of that code, with fewer checks. Your registry password now only goes to an https address, to your own machine, or to a registry you chose to reach over plain http.
 
 ## v0.5.6 (2026-12-13)
 

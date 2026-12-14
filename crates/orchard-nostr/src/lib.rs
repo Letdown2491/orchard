@@ -857,15 +857,8 @@ impl Feed {
                     .iter()
                     .filter(move |release| release.publisher == author)
             }
-            // channels are flatpak branches: None, `stable`, and
-            // `main` all mean the stable branch; anything else names
-            // its own branch
-            fn branch_of(release: &Release) -> String {
-                match release.channel.as_deref() {
-                    None | Some("stable") | Some("main") => "stable".to_string(),
-                    Some(other) => other.to_string(),
-                }
-            }
+            let branch_of =
+                |release: &Release| orchard_core::canonical_branch(release.channel.as_deref());
             // One pick per branch: the newest release of the branch
             // with an installable asset for this machine, or, when
             // the branch builds nothing here but exists, a pick with

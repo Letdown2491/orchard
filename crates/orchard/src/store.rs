@@ -25,7 +25,7 @@ use orchard_core::{
 use crate::ui::{self, Tone, app_icon, badge, button};
 
 /// Port the in-process indexd listens on. The client is the remote.
-pub const INDEXD_PORT: u16 = 7780;
+pub use orchard_core::INDEXD_PORT;
 
 const FLATHUB_REMOTE: &str = "flathub";
 
@@ -1831,9 +1831,7 @@ impl StoreRoot {
             &relay,
             "Orchard",
             "https://github.com/Letdown2491/orchard",
-            // the whole request surface: reviews and profile metadata,
-            // nothing else
-            "sign_event:30065,sign_event:0",
+            &orchard_nostr::connect::review_permissions(),
             &secret,
         ) {
             Ok(uri) => uri,
