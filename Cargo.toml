@@ -48,6 +48,8 @@ qrcodegen = "1.8"
 tar = "0.4"
 base64 = "0.22"
 toml = "0.8"
+# URL parsing as ureq does it (WHATWG): one answer to "which host is this"
+url = "2"
 
 # Fixes GPUI's README asks applications to add, since cargo ignores a
 # dependency's own [patch] section: an idle-callback flood that starves

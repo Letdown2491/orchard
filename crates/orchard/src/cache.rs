@@ -72,23 +72,18 @@ pub fn fetch(url: &str) -> Option<PathBuf> {
         return Some(path);
     }
     orchard_core::web_link(url)?;
-    // every address the name resolves to, redirects included, must be
-    // public: a catalog image must not make each reader's machine call
-    // into their own network
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(15))
-        .resolver(|netloc: &str| {
-            use std::net::ToSocketAddrs as _;
-            let public: Vec<_> = netloc
-                .to_socket_addrs()?
-                .filter(|addr| orchard_core::is_public_ip(addr.ip()))
-                .collect();
-            if public.is_empty() {
-                return Err(std::io::Error::other("not a public address"));
-            }
-            Ok(public)
-        })
-        .build();
+    // every connection, redirects included, goes only to public
+    // addresses: a catalog image must not make each reader's machine
+    // call into their own network
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(15))
+            .resolver(orchard_core::oci::PublicResolver {
+                allow_loopback: false,
+            })
+            .build()
+    });
     let response = agent.get(url).call().ok()?;
     if !(200..300).contains(&response.status()) {
         return None;

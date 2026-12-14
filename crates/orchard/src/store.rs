@@ -9821,8 +9821,8 @@ fn verify_nip05(claim: &str, pubkey: &str) -> bool {
 fn proof_url(repository: &str) -> Option<String> {
     let rest = repository
         .strip_prefix("https://")
-        .or_else(|| repository.strip_prefix("http://"))?
-        .trim_start_matches("www.");
+        .or_else(|| repository.strip_prefix("http://"))?;
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
     let rest = rest.strip_prefix("github.com/")?;
     let rest = rest.trim_end_matches('/');
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
@@ -10355,6 +10355,7 @@ mod tests {
             ("https://github.com/owner/app/tree/main", None),
             ("https://github.com/owner/..", None),
             ("https://github.com/owner", None),
+            ("https://www.www.github.com/owner/app", None),
             ("https://gitlab.com/owner/app", None),
         ] {
             assert_eq!(proof_url(link), expected, "{link}");

@@ -181,14 +181,20 @@ pub fn verify(location: &Location, pinned_digest: Option<&str>) -> Result<Verify
     match location {
         Location::ManifestUrl(url) => {
             let pin = pinned_digest.context("manifest asset requires a SHA-256 pin")?;
-            let bytes = read_body(agent().get(url).call()?.into_reader(), url)?;
+            let bytes = read_body(agent_for(url)?.get(url).call()?.into_reader(), url)?;
             let digest = sha256_digest(&bytes);
             check_pin(Some(pin), &digest)?;
             let mut report = report_from_manifest(&bytes, &digest)?;
             report.manifest_size = bytes.len() as u64;
             if let Some(config) = &report.config_digest {
                 let config_url = blossom_blob_url(url, config)?;
-                let bytes = read_body(agent().get(&config_url).call()?.into_reader(), &config_url)?;
+                let bytes = read_body(
+                    agent_for(&config_url)?
+                        .get(&config_url)
+                        .call()?
+                        .into_reader(),
+                    &config_url,
+                )?;
                 check_pin(Some(config), &sha256_digest(&bytes))?;
                 apply_config_labels(&bytes, &mut report);
             }
@@ -263,7 +269,7 @@ pub fn verify_bundle(url: &str, pinned_digest: Option<&str>, dest: &Path) -> Res
         check_pin(Some(pinned), &digest)?;
         return Ok(bundle_report(&digest, size));
     }
-    let response = agent()
+    let response = agent_for(url)?
         .get(url)
         .call()
         .with_context(|| format!("fetching {url}"))?;
@@ -362,7 +368,7 @@ fn verify_registry(
     pinned: Option<&str>,
 ) -> Result<VerifyReport> {
     let base = registry_base(registry, scheme);
-    let agent = agent();
+    let agent = agent_for(&base)?;
     let mut fetch = RegistryFetch::new(&agent, repository);
     let (manifest_bytes, digest) =
         resolve_manifest(&mut fetch, &base, repository, reference, pinned)?;
@@ -427,7 +433,6 @@ fn resolve_manifest(
 /// `oci-layout`, the exact shape `flatpak install oci:<dir>` reads.
 /// Returns the manifest digest. An `oci:` location is already local bytes.
 pub fn download_layout(location: &Location, pinned: Option<&str>, dest: &Path) -> Result<String> {
-    let agent = agent();
     let (base, repository) = match location {
         Location::Registry {
             registry,
@@ -448,6 +453,7 @@ pub fn download_layout(location: &Location, pinned: Option<&str>, dest: &Path) -
         Location::OciDir(_) => bail!("location is already a local layout"),
         Location::Https { .. } => bail!("a bundle downloads through verify_bundle"),
     };
+    let agent = agent_for(&base)?;
     let mut fetch = RegistryFetch::new(&agent, repository);
     let (manifest_bytes, digest) = match location {
         Location::Registry { digest, tag, .. } => resolve_manifest(
@@ -602,12 +608,6 @@ fn finish_registry_report(
         apply_config_labels(&config_bytes, report);
     }
     Ok(())
-}
-
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
 }
 
 /// Split `<registry>/<repo>`, with an optional scheme in front, into the
@@ -822,11 +822,18 @@ fn push_token_endpoint(
     user: Option<&str>,
 ) -> Result<(String, String)> {
     let Challenge { realm, service, .. } = parse_challenge(challenge)?;
-    let host = |url: &str| -> Option<String> {
-        let rest = url.strip_prefix("http://")?;
-        Some(rest.split(['/', '?', '#']).next()?.to_string())
+    // host and port, as ureq would connect
+    let plain = |url: &str| {
+        web_url(url)
+            .filter(|url| url.scheme() == "http")
+            .map(|url| {
+                (
+                    url.host_str().map(str::to_string),
+                    url.port_or_known_default(),
+                )
+            })
     };
-    let same_plain_host = host(base).is_some() && host(base) == host(&realm);
+    let same_plain_host = plain(base).is_some() && plain(base) == plain(&realm);
     if !fetchable_url(&realm) && !same_plain_host {
         bail!("token realm {realm} is not an endpoint this process may fetch");
     }
@@ -883,58 +890,56 @@ fn fetch_token(
     Ok(token.to_string())
 }
 
+/// An http or https URL as ureq will read it (the WHATWG parser, the
+/// one ureq connects with), or None for anything else. Every question
+/// about a URL's host goes through here, so no check can see one host
+/// while the connection goes to another.
+pub fn web_url(url: &str) -> Option<url::Url> {
+    let parsed = url::Url::parse(url).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some()).then_some(parsed)
+}
+
+fn host_is_loopback(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name == "localhost",
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 /// Whether this process may be made to fetch `url` on another party's
 /// behalf: https always, plain http only on loopback (the dev
 /// registry). This is the gate for every URL a third party nominates
 /// (a catalog location, a token realm): a hosted indexd that listens
 /// on 0.0.0.0 must not become an intranet pivot, and metadata
 /// services answer plain http on link-local addresses, which the
-/// http-only-on-loopback rule refuses. Nothing here can help an
-/// https-only internal address, so those stay allowed.
+/// http-only-on-loopback rule refuses. The addresses a name resolves
+/// to are [`PublicResolver`]'s to check.
 pub fn fetchable_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    // strip userinfo, then the port; unwrap an IPv6 bracketed host
-    let authority = authority
-        .rsplit_once('@')
-        .map(|(_, a)| a)
-        .unwrap_or(authority);
-    let host = match authority.strip_prefix('[') {
-        Some(rest) => rest.split(']').next().unwrap_or(rest),
-        None => authority.split(':').next().unwrap_or(authority),
-    };
-    // a parsed address, not a prefix: `127.evil.example` is a DNS name
-    let loopback = host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    match scheme {
-        "http" => loopback,
-        "https" => true,
-        _ => false,
-    }
+    web_url(url).is_some_and(|url| url.scheme() == "https" || host_is_loopback(&url))
 }
 
 /// Whether `url`'s host is loopback (`localhost` or a loopback
 /// address): a local indexd, whose proxy may reach the dev registry.
 pub fn is_loopback_url(url: &str) -> bool {
-    url.split_once("://").is_some_and(|(_, rest)| {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let authority = authority
-            .rsplit_once('@')
-            .map(|(_, a)| a)
-            .unwrap_or(authority);
-        let host = match authority.strip_prefix('[') {
-            Some(rest) => rest.split(']').next().unwrap_or(rest),
-            None => authority.split(':').next().unwrap_or(authority),
-        };
-        host == "localhost"
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    })
+    web_url(url).is_some_and(|url| host_is_loopback(&url))
+}
+
+/// An agent for fetching what a publisher named at `url`: refused unless
+/// [`fetchable_url`] allows it, and connecting only to public addresses
+/// (loopback too when the URL itself is loopback, for the dev registry),
+/// on every redirect hop.
+fn agent_for(url: &str) -> Result<ureq::Agent> {
+    if !fetchable_url(url) {
+        bail!("{url} is not an address Orchard fetches from: use https");
+    }
+    Ok(ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(30))
+        .resolver(PublicResolver {
+            allow_loopback: is_loopback_url(url),
+        })
+        .build())
 }
 
 /// Whether an address is reachable on the public internet: not
@@ -955,19 +960,32 @@ pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 || a == 0
                 || (a == 100 && (64..128).contains(&b))
                 || (a == 192 && b == 0 && v4.octets()[2] == 0)
+                // benchmarking
+                || (a == 198 && (b == 18 || b == 19))
                 || a >= 240)
         }
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public_ip(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
+            let segments = v6.segments();
+            let first = segments[0];
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
+                // IPv4-compatible (::a.b.c.d), deprecated but routable
+                || segments[..6].iter().all(|s| *s == 0)
+                // NAT64 (64:ff9b::/96 and the local-use /48): a local
+                // translator turns these into IPv4 addresses, LAN included
+                || (first == 0x64 && segments[1] == 0xff9b)
+                // 6to4 and Teredo embed an IPv4 address as well
+                || first == 0x2002
+                || (first == 0x2001 && segments[1] == 0)
                 || (first & 0xfe00) == 0xfc00
                 || (first & 0xffc0) == 0xfe80
-                || first == 0x2001 && v6.segments()[1] == 0x0db8)
+                // site-local, deprecated
+                || (first & 0xffc0) == 0xfec0
+                || (first == 0x2001 && segments[1] == 0x0db8))
         }
     }
 }
@@ -1083,7 +1101,8 @@ fn token_url(realm: &str, query: &[(&str, &str)]) -> String {
             )
         })
         .collect();
-    format!("{realm}?{}", encoded.join("&"))
+    let separator = if realm.contains('?') { '&' } else { '?' };
+    format!("{realm}{separator}{}", encoded.join("&"))
 }
 
 /// One `application/x-www-form-urlencoded` component: everything
@@ -1378,6 +1397,15 @@ mod tests {
             "fe80::1",
             "::ffff:169.254.169.254",
             "::ffff:10.0.0.1",
+            "198.18.0.1",
+            "::c0a8:101",
+            "64:ff9b::c0a8:101",
+            "64:ff9b:1::1",
+            "2002:c0a8:101::1",
+            "2001:0:4136:e378::1",
+            "fec0::1",
+            "2001:db8::1",
+            "192.0.0.8",
         ] {
             assert!(!is_public_ip(ip.parse::<IpAddr>().unwrap()), "{ip}");
         }
@@ -1407,6 +1435,12 @@ mod tests {
         assert!(!is_loopback_url("https://apps.orchard.rocks"));
         assert!(!is_loopback_url("http://0.0.0.0:7780"));
         assert!(!is_loopback_url("http://127.evil.example"));
+        // the host ureq would dial, not the text after the last `@`
+        assert!(!is_loopback_url("http://evil.example\\@127.0.0.1/"));
+        assert!(!fetchable_url("http://evil.example\\@127.0.0.1/"));
+        assert!(!fetchable_url("http://192.168.1.1/v2/"));
+        assert!(agent_for("http://192.168.1.1/v2/").is_err());
+        assert!(agent_for("https://ghcr.io/v2/").is_ok());
     }
 
     #[test]
@@ -1936,10 +1970,7 @@ mod manifest_asset_tests {
 
 // Each URL gets its own authentication state, so tokens cannot cross origins.
 fn asset_response(url: &str) -> Result<ureq::Response> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        bail!("asset URL must use HTTP or HTTPS");
-    }
-    let agent = agent();
+    let agent = agent_for(url)?;
     let path = url
         .split_once("://")
         .and_then(|(_, rest)| rest.split_once('/'))
