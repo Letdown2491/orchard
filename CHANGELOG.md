@@ -10,6 +10,10 @@
 - **Fixed: a failed update could hide a change of publisher (issue #40).** Orchard noted the new publisher before the update ran, so if it failed or was cancelled, the "New publisher key" notice didn't show again. The note is now made only once the update is in place.
 - **Publishing: `key-file` is read against the manifest's folder only (issue #39).** 0.5.x still used a path that only worked from where you ran the publisher, with a warning. That fallback is gone, as announced: make the path relative to the manifest, or set `ORCHARD_NSEC`.
 - **Fixed: the relay field in Settings ignored its selection (issue #28).** After Ctrl+A, Backspace deleted one character instead of the whole address. The search box, the review draft and the relay field now share one editor.
+- **Safer handling of what publishers send.** Links in listings must now be ordinary web addresses, and images only download from public addresses, up to 16 MiB each. The repository check mark only appears for a plain owner and repository address, and the web pages now tell browsers not to run scripts. A git repository on Nostr links to its gitworkshop.dev page.
+- **Fixed: the update confirmation could show the wrong permissions.** When the new version's permissions weren't known yet, it could show the installed version's instead. It now shows the update's own, or says they aren't known yet.
+- **Fixed: "Publisher migrated" is shown only for a real handover.** A key's statement now counts only for the app it names, and only from a key you had already seen for that app.
+- **Fixed: one wrongly dated event could stop the catalog updating.** Events dated well into the future are now ignored.
 
 ## v0.5.6 (2026-12-13)
 
