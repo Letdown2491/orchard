@@ -1191,19 +1191,8 @@ impl StoreRoot {
             .apps
             .extract_if(.., |app: &mut StoreApp| app.source == Source::Publisher)
             .collect();
-        let mut old_metadata: HashMap<String, Option<String>> = old_rows
-            .into_iter()
-            .map(|app| (app.app_id.clone(), app.metadata))
-            .collect();
         let mut incoming = incoming;
-        for app in &mut incoming {
-            if app.metadata.is_none()
-                && let Some(Some(metadata)) = old_metadata.get(&app.app_id)
-            {
-                app.metadata = Some(metadata.clone());
-            }
-            old_metadata.remove(&app.app_id);
-        }
+        carry_metadata(old_rows, &mut incoming);
         // an app that vanished (unpublished, key revoked) closes the
         // page; so does the selected publisher vanishing while another
         // keeps the same app id alive
@@ -7285,16 +7274,11 @@ impl StoreRoot {
             .unwrap_or_else(|| app_id.clone());
         let version = app.as_ref().and_then(|a| a.version.clone());
 
-        // the sandbox facts: the same metadata chain the page's
-        // permissions section reads, medium-and-high grants only
-        let metadata: Option<String> = app
-            .as_ref()
-            .and_then(|a| a.metadata.clone())
-            .or_else(|| {
-                self.deployment(&app_id, None)
-                    .and_then(|info| info.metadata.clone())
-            })
-            .or_else(|| {
+        // the sandbox facts of the build about to be deployed, medium-
+        // and-high grants only. Never the installed deployment's: an
+        // update's grants may differ, and unknown must read as unknown.
+        let metadata: Option<String> =
+            app.as_ref().and_then(|a| a.metadata.clone()).or_else(|| {
                 let key = app_key(&app_id, publisher.as_deref());
                 self.remote_metadata.get(&key).cloned()
             });
@@ -10283,6 +10267,26 @@ fn version_outdated(installed: &str, available: &str) -> bool {
     }
 }
 
+/// Keep the sandbox metadata already read for a row across a catalog
+/// refresh, but only for the very build it was read from: same app id,
+/// same publisher, same pinned digest. A new release's permissions must
+/// be read from the new release.
+fn carry_metadata(old_rows: Vec<StoreApp>, incoming: &mut [StoreApp]) {
+    let mut known: HashMap<(String, Option<String>, String), String> = old_rows
+        .into_iter()
+        .filter_map(|app| {
+            let digest = app.pinned_digest?;
+            Some(((app.app_id, app.publisher, digest), app.metadata?))
+        })
+        .collect();
+    for app in incoming.iter_mut().filter(|app| app.metadata.is_none()) {
+        let Some(digest) = app.pinned_digest.clone() else {
+            continue;
+        };
+        app.metadata = known.remove(&(app.app_id.clone(), app.publisher.clone(), digest));
+    }
+}
+
 /// Whether a migration names an old key this client already trusted for
 /// the app: seen before, and not itself an unexplained change. Anyone can
 /// sign a statement handing an app id away from a key nobody knew.
@@ -10321,6 +10325,26 @@ fn update_available(app: &StoreApp, installed: &InstalledInfo) -> bool {
 mod tests {
     use super::*;
     use orchard_core::{CatalogApp, Publisher};
+
+    /// Permissions read for one build never stand in for another's.
+    #[test]
+    fn metadata_carries_over_only_for_the_same_build() {
+        let row = |publisher: &str, digest: &str, metadata: Option<&str>| StoreApp {
+            app_id: "com.x.A".into(),
+            publisher: Some(publisher.into()),
+            pinned_digest: Some(digest.into()),
+            metadata: metadata.map(str::to_string),
+            ..reviewed_app("com.x.A", "", "")
+        };
+        let mut incoming = vec![row("k", "d1", None), row("other", "d1", None)];
+        carry_metadata(vec![row("k", "d1", Some("v1"))], &mut incoming);
+        assert_eq!(incoming[0].metadata.as_deref(), Some("v1"));
+        assert_eq!(incoming[1].metadata, None);
+        // a new release, a new digest: read afresh
+        let mut incoming = vec![row("k", "d2", None)];
+        carry_metadata(vec![row("k", "d1", Some("v1"))], &mut incoming);
+        assert_eq!(incoming[0].metadata, None);
+    }
 
     /// Issue #40: the record follows what was deployed, not what was
     /// attempted.
