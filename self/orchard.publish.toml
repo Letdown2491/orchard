@@ -19,11 +19,11 @@ screenshots = [
 ]
 
 [release]
-version = "0.5.6"
+version = "0.6.0"
 arch = "linux-x86_64"
 # Every declared platform must be present in the combined release.
 platforms = ["linux-x86_64", "linux-aarch64"]
-notes = "Fixes: Orchard says when flatpak is too old to install an app instead of failing with a misleading error, and publishers get a working reusable workflow, smoother first uploads to ghcr.io and the right version in flatpak list."
+notes = "A new interface toolkit, installs on flatpak older than 1.17, updates that stay with the source an app came from, permissions shown for the build about to install, and a round of safety fixes across the app, the catalog service and the publisher."
 
 [artifact]
 tree = "tree"

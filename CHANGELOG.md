@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.6.0 (unreleased)
+## v0.6.0 (2026-12-14)
 
 A new interface toolkit, installs on older flatpak, and a round of safety fixes across the app, the catalog service and the publisher.
 
