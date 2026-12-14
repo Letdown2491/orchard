@@ -9,6 +9,7 @@
 mod assets;
 mod cache;
 mod journal;
+mod line_edit;
 mod qr;
 mod store;
 mod ui;

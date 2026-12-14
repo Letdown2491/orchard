@@ -22,6 +22,7 @@ use orchard_core::{
     CatalogFile, ChannelPick, RemoteChannel, Risk, Source, StoreApp, oci, permissions,
 };
 
+use crate::line_edit::{self, LineEdit};
 use crate::ui::{self, Tone, app_icon, badge, button};
 
 /// Port the in-process indexd listens on. The client is the remote.
@@ -2302,81 +2303,21 @@ impl StoreRoot {
         }
     }
 
-    /// Keyboard editing for the relay draft: one line, like the
-    /// search box but self-contained. Byte indices like the search's;
-    /// backspace and delete walk to a char boundary first so a
-    /// multi-byte paste cannot split.
-    fn move_relay_cursor(&mut self, key: &str, _extend: bool) {
-        let len = self.relay_draft.len();
-        match key {
-            "left" => {
-                self.relay_cursor = self.prev_boundary(self.relay_cursor);
-            }
-            "right" => {
-                let mut cursor = (self.relay_cursor + 1).min(len);
-                while cursor < len && !self.relay_draft.is_char_boundary(cursor) {
-                    cursor += 1;
-                }
-                self.relay_cursor = cursor;
-            }
-            "home" => self.relay_cursor = 0,
-            "end" => self.relay_cursor = len,
-            "backspace" => {
-                if self.relay_cursor > 0 {
-                    let cursor = self.prev_boundary(self.relay_cursor);
-                    self.relay_draft.remove(cursor);
-                    self.relay_cursor = cursor;
-                }
-            }
-            "delete" if self.relay_cursor < len => {
-                let mut end = self.relay_cursor + 1;
-                while end < len && !self.relay_draft.is_char_boundary(end) {
-                    end += 1;
-                }
-                self.relay_draft.replace_range(self.relay_cursor..end, "");
-            }
-            _ => {}
+    fn relay_edit(&mut self) -> LineEdit<'_> {
+        LineEdit {
+            text: &mut self.relay_draft,
+            cursor: &mut self.relay_cursor,
+            anchor: &mut self.relay_anchor,
         }
-        self.relay_anchor = None;
     }
 
-    /// The previous char boundary at or before `from`.
-    fn prev_boundary(&self, from: usize) -> usize {
-        let mut cursor = from.saturating_sub(1);
-        while cursor > 0 && !self.relay_draft.is_char_boundary(cursor) {
-            cursor -= 1;
-        }
-        cursor
-    }
-
-    /// The draft's selection range, ordered.
+    /// The relay draft's selected byte range, ordered.
     fn relay_selection(&self) -> (usize, usize) {
-        match self.relay_anchor {
-            Some(anchor) if anchor <= self.relay_cursor => (anchor, self.relay_cursor),
-            Some(anchor) => (self.relay_cursor, anchor),
-            None => (self.relay_cursor, self.relay_cursor),
-        }
+        line_edit::selection(self.relay_cursor, self.relay_anchor, self.relay_draft.len())
     }
 
     fn insert_relay_text(&mut self, text: &str) {
-        // a selection collapses into the insert
-        let (start, end) = match self.relay_anchor {
-            Some(anchor) => {
-                let (start, end) = if anchor <= self.relay_cursor {
-                    (anchor, self.relay_cursor)
-                } else {
-                    (self.relay_cursor, anchor)
-                };
-                self.relay_anchor = None;
-                (
-                    start.min(self.relay_draft.len()),
-                    end.min(self.relay_draft.len()),
-                )
-            }
-            None => (self.relay_cursor, self.relay_cursor),
-        };
-        self.relay_draft.replace_range(start..end, text);
-        self.relay_cursor = start + text.len();
+        self.relay_edit().insert(text);
     }
 
     /// Drop every cached image and forget the fetched map: pages fall
@@ -3660,11 +3601,10 @@ impl StoreRoot {
                 }
                 "enter" => self.finish_sign_in(cx),
                 "left" | "right" | "home" | "end" | "backspace" | "delete" => {
-                    self.move_draft_cursor(key, shift)
+                    self.review_edit().key(key, shift);
                 }
                 "a" if ctrl => {
-                    self.review_anchor = Some(0);
-                    self.review_cursor = self.review_draft.1.len();
+                    self.review_edit().select_all();
                 }
                 "v" if ctrl => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -3704,7 +3644,7 @@ impl StoreRoot {
                     self.review_error = None;
                 }
                 "left" | "right" | "home" | "end" | "backspace" | "delete" => {
-                    self.move_draft_cursor(key, shift);
+                    self.review_edit().key(key, shift);
                 }
                 "space" => self.insert_draft_text(" "),
                 other if other.chars().count() == 1 && !ctrl => {
@@ -3765,27 +3705,19 @@ impl StoreRoot {
             match key {
                 "escape" => self.close_settings(cx),
                 "left" | "right" | "home" | "end" | "backspace" | "delete" => {
-                    self.move_relay_cursor(key, shift);
+                    self.relay_edit().key(key, shift);
                 }
                 "a" if ctrl => {
-                    self.relay_anchor = Some(0);
-                    self.relay_cursor = self.relay_draft.len();
+                    self.relay_edit().select_all();
                 }
-                "c" if ctrl => {
-                    let (start, end) = self.relay_selection();
-                    if start != end {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.relay_draft[start..end].to_string(),
-                        ));
-                    }
-                }
-                "x" if ctrl => {
-                    let (start, end) = self.relay_selection();
-                    if start != end {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            self.relay_draft[start..end].to_string(),
-                        ));
-                        self.insert_relay_text("");
+                "c" | "x" if ctrl => {
+                    let mut edit = self.relay_edit();
+                    let selected = edit.selected().to_string();
+                    if !selected.is_empty() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                        if key == "x" {
+                            edit.insert("");
+                        }
                     }
                 }
                 "v" if ctrl => {
@@ -3808,19 +3740,8 @@ impl StoreRoot {
 
         match key {
             // ----- search editing: the input is always live -----
-            "left" => self.move_cursor(false, shift),
-            "right" => self.move_cursor(true, shift),
-            "home" => {
-                self.cursor = 0;
-                if !shift {
-                    self.anchor = None;
-                }
-            }
-            "end" => {
-                self.cursor = self.search.len();
-                if !shift {
-                    self.anchor = None;
-                }
+            "left" | "right" | "home" | "end" => {
+                self.search_edit().key(key, shift);
             }
             "a" if ctrl => {
                 self.anchor = Some(0);
@@ -3966,133 +3887,50 @@ impl StoreRoot {
         cx.notify();
     }
 
+    fn search_edit(&mut self) -> LineEdit<'_> {
+        LineEdit {
+            text: &mut self.search,
+            cursor: &mut self.cursor,
+            anchor: &mut self.anchor,
+        }
+    }
+
     /// Insert text at the cursor, replacing any selection.
     fn insert_text(&mut self, text: &str) {
-        let (start, end) = self.selection();
-        self.search.replace_range(start..end, text);
-        self.cursor = start + text.len();
-        self.anchor = None;
+        self.search_edit().insert(text);
     }
 
     /// Delete the selection, or one char before the cursor
     /// (`backspace`) / after it (`delete`).
     fn delete_text(&mut self, backspace: bool) {
-        let (start, end) = self.selection();
-        if start != end {
-            self.search.replace_range(start..end, "");
-            self.cursor = start;
-            self.anchor = None;
-            return;
-        }
-        if backspace && start > 0 {
-            let prev = self.search[..start]
-                .chars()
-                .next_back()
-                .map_or(0, |c| c.len_utf8());
-            self.search.replace_range(start - prev..start, "");
-            self.cursor = start - prev;
-        } else if !backspace && end < self.search.len() {
-            let next = self.search[end..]
-                .chars()
-                .next()
-                .map_or(0, |c| c.len_utf8());
-            self.search.replace_range(end..end + next, "");
-        }
-        self.anchor = None;
+        self.search_edit().delete(backspace);
     }
 
-    /// Move the cursor one char, extending the selection with shift.
-    fn move_cursor(&mut self, right: bool, extend: bool) {
-        self.cursor = if right {
-            self.search[self.cursor..]
-                .chars()
-                .next()
-                .map_or(self.cursor, |c| self.cursor + c.len_utf8())
-        } else {
-            self.search[..self.cursor]
-                .chars()
-                .next_back()
-                .map_or(0, |c| self.cursor - c.len_utf8())
-        };
-        if !extend {
-            self.anchor = None;
+    fn review_edit(&mut self) -> LineEdit<'_> {
+        LineEdit {
+            text: &mut self.review_draft.1,
+            cursor: &mut self.review_cursor,
+            anchor: &mut self.review_anchor,
         }
     }
 
-    /// Draft-review text edits: the same model as the search box,
-    /// pointed at the review draft instead. `key` is a gpui key name.
     fn insert_draft_text(&mut self, text: &str) {
-        let (start, end) = self.draft_selection();
-        self.review_draft.1.replace_range(start..end, text);
-        self.review_cursor = start + text.len();
-        self.review_anchor = None;
-    }
-
-    fn delete_draft_text(&mut self, backspace: bool) {
-        let (start, end) = self.draft_selection();
-        let body = &mut self.review_draft.1;
-        if start != end {
-            body.replace_range(start..end, "");
-            self.review_cursor = start;
-            self.review_anchor = None;
-            return;
-        }
-        if backspace && start > 0 {
-            let prev = body[..start]
-                .chars()
-                .next_back()
-                .map_or(0, |c| c.len_utf8());
-            body.replace_range(start - prev..start, "");
-            self.review_cursor = start - prev;
-        } else if !backspace && end < body.len() {
-            let next = body[end..].chars().next().map_or(0, |c| c.len_utf8());
-            body.replace_range(end..end + next, "");
-        }
-        self.review_anchor = None;
-    }
-
-    fn move_draft_cursor(&mut self, key: &str, extend: bool) {
-        if key == "backspace" || key == "delete" {
-            self.delete_draft_text(key == "backspace");
-            return;
-        }
-        let body = &self.review_draft.1;
-        self.review_cursor = match key {
-            "left" => body[..self.review_cursor]
-                .chars()
-                .next_back()
-                .map_or(0, |c| self.review_cursor - c.len_utf8()),
-            "right" => body[self.review_cursor..]
-                .chars()
-                .next()
-                .map_or(self.review_cursor, |c| self.review_cursor + c.len_utf8()),
-            "home" => 0,
-            "end" => body.len(),
-            _ => return,
-        };
-        if !extend {
-            self.review_anchor = None;
-        }
+        self.review_edit().insert(text);
     }
 
     /// The draft's selected byte range, ordered; `(cursor, cursor)`
     /// when empty.
     fn draft_selection(&self) -> (usize, usize) {
-        match self.review_anchor {
-            Some(anchor) if anchor != self.review_cursor => (
-                anchor.min(self.review_cursor),
-                anchor.max(self.review_cursor),
-            ),
-            _ => (self.review_cursor, self.review_cursor),
-        }
+        line_edit::selection(
+            self.review_cursor,
+            self.review_anchor,
+            self.review_draft.1.len(),
+        )
     }
 
     /// The selected byte range, ordered. `(cursor, cursor)` when empty.
     fn selection(&self) -> (usize, usize) {
-        match self.anchor {
-            Some(anchor) => (anchor.min(self.cursor), anchor.max(self.cursor)),
-            None => (self.cursor, self.cursor),
-        }
+        line_edit::selection(self.cursor, self.anchor, self.search.len())
     }
 
     /// Scroll the virtualized list so row `ix` is visible (keyboard

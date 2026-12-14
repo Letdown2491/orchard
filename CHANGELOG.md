@@ -8,6 +8,8 @@
 - **Fixed: apps.orchard.rocks offered ARM computers the Intel version of every app (issue #47).** Each architecture is now listed with its own builds, so `flatpak install` from the hosted remote can work on aarch64.
 - **Publishing: registry sign-in follows the same rules as the app (issue #27).** The publisher had its own copy of that code, with fewer checks. Your registry password now only goes to an https address, to your own machine, or to a registry you chose to reach over plain http.
 - **Fixed: a failed update could hide a change of publisher (issue #40).** Orchard noted the new publisher before the update ran, so if it failed or was cancelled, the "New publisher key" notice didn't show again. The note is now made only once the update is in place.
+- **Publishing: `key-file` is read against the manifest's folder only (issue #39).** 0.5.x still used a path that only worked from where you ran the publisher, with a warning. That fallback is gone, as announced: make the path relative to the manifest, or set `ORCHARD_NSEC`.
+- **Fixed: the relay field in Settings ignored its selection (issue #28).** After Ctrl+A, Backspace deleted one character instead of the whole address. The search box, the review draft and the relay field now share one editor.
 
 ## v0.5.6 (2026-12-13)
 
