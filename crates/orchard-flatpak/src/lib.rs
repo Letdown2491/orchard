@@ -76,6 +76,26 @@ pub fn ensure_oci_remote(index_url: &str) -> Command {
     cmd
 }
 
+/// Point the `orchard` remote at this session's indexd and enable it:
+/// a remote of that name added by hand (for a hosted index) or left by
+/// an older session is made the client's own again.
+pub fn point_oci_remote(index_url: &str) -> Command {
+    let mut cmd = flatpak_command();
+    cmd.args(["remote-modify", "--user", "--enable"])
+        .arg(format!("--url={index_url}"))
+        .arg(REMOTE_NAME);
+    cmd
+}
+
+/// Disable the `orchard` remote: while no Orchard session holds the
+/// loopback port, nothing flatpak reads from it can be trusted, since
+/// any local program could be answering there.
+pub fn disable_oci_remote() -> Command {
+    let mut cmd = flatpak_command();
+    cmd.args(["remote-modify", "--user", "--disable", REMOTE_NAME]);
+    cmd
+}
+
 /// Whether the Orchard remote is registered in the user installation.
 /// The client's startup registration runs off-thread; an install that
 /// arrives before it has landed asks for it synchronously (idempotent

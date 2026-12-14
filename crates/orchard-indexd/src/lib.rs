@@ -276,6 +276,11 @@ impl CatalogDocument for NostrCatalog {
 #[derive(Clone)]
 pub struct ServerState {
     pub document: Arc<dyn CatalogDocument>,
+    /// The value the client's cache clear must carry in
+    /// [`CLEAR_CACHE_HEADER`]: a secret only the process that started
+    /// this server knows. None (a hosted or standalone indexd) refuses
+    /// every clear.
+    pub clear_secret: Option<String>,
     /// Shared with the relay supervisor: the clear-cache endpoint sets
     /// it, the supervisor answers by cycling every relay thread so
     /// each re-subscribes and re-delivers its events into the emptied
@@ -1367,37 +1372,31 @@ fn proxy_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
 
 /// Clear absorbed events: the feed refills from the relays on their
 /// next pass, and the disk cache empties on the writer's next tick.
-/// The header the client sends with a cache clear. A web page can't
-/// add a custom header to a cross-origin POST without a CORS
-/// preflight, which this service never answers, so requiring it keeps
-/// any site the user visits from clearing a local indexd.
+/// The header a cache clear must carry, holding the server's clear
+/// secret. A web page can't add a custom header to a cross-origin POST
+/// without a CORS preflight, which this service never answers, and no
+/// other local program knows the secret.
 pub const CLEAR_CACHE_HEADER: &str = "x-orchard-clear-cache";
 
-/// POST /v1/cache: empty the feed and re-subscribe. Local only: a
-/// hosted indexd (a public URL that isn't loopback) refuses it, since
-/// one request a second from anyone would keep the catalog empty and
-/// re-verify every relay's backfill. The reverse proxy in front of a
-/// hosted daemon connects from loopback, so the peer address can't
-/// decide this; the configured public URL can.
+/// POST /v1/cache: empty the feed and re-subscribe. Only the process
+/// that started this server may: a hosted indexd has no secret and
+/// refuses it, since one request a second from anyone would keep the
+/// catalog empty and re-verify every relay's backfill.
 async fn clear_cache(
     State(state): State<ServerState>,
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
-    let local = state
-        .public_url
+    let presented = headers
+        .get(CLEAR_CACHE_HEADER)
+        .and_then(|value| value.to_str().ok());
+    let allowed = state
+        .clear_secret
         .as_deref()
-        .is_none_or(orchard_core::oci::is_loopback_url);
-    if !local {
+        .is_some_and(|secret| presented == Some(secret));
+    if !allowed {
         return (
             axum::http::StatusCode::FORBIDDEN,
-            "clearing the cache is only available on a local indexd\n",
-        )
-            .into_response();
-    }
-    if !headers.contains_key(CLEAR_CACHE_HEADER) {
-        return (
-            axum::http::StatusCode::FORBIDDEN,
-            "a cache clear needs the x-orchard-clear-cache header\n",
+            "clearing the cache is only available to the app that runs this indexd\n",
         )
             .into_response();
     }
@@ -1424,6 +1423,38 @@ pub async fn serve(
     settings: orchard_core::SettingsHandle,
     cache: Option<std::path::PathBuf>,
 ) -> anyhow::Result<()> {
+    // A restart races the previous instance's dying listener for the
+    // port. Retry while the old socket drains; only a real collision
+    // (a foreign process holding the port) surfaces as an error.
+    let mut bound = None;
+    for attempt in 0..50 {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(listener) => {
+                bound = Some(listener);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && attempt < 49 => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    let listener = bound.expect("the last retry returned the error instead");
+    let public_url = public_url.unwrap_or_else(|| format!("http://{addr}"));
+    serve_on(listener, base, public_url, settings, cache, None).await
+}
+
+/// [`serve`] on a listener the caller already holds: the client binds
+/// its port itself, so it knows the server answering there is its own.
+/// `clear_secret` is what a cache clear must present.
+pub async fn serve_on(
+    listener: tokio::net::TcpListener,
+    base: Arc<dyn CatalogDocument>,
+    public_url: String,
+    settings: orchard_core::SettingsHandle,
+    cache: Option<std::path::PathBuf>,
+    clear_secret: Option<String>,
+) -> anyhow::Result<()> {
     let feed = Arc::new(Mutex::new(orchard_nostr::Feed::new()));
     load_cache(&cache, &feed);
     // the clear-cache action empties the feed AND asks for a refetch:
@@ -1439,7 +1470,6 @@ pub async fn serve(
     let graph = Arc::new(Mutex::new(GraphStore::default()));
     spawn_graph_crawler(settings.clone(), Arc::clone(&feed), Arc::clone(&graph));
     spawn_profile_crawler(settings, Arc::clone(&feed));
-    let public_url = public_url.unwrap_or_else(|| format!("http://{addr}"));
     let catalog = Arc::new(NostrCatalog {
         base: base.document(),
         feed,
@@ -1460,6 +1490,7 @@ pub async fn serve(
     }
     let state = ServerState {
         document: catalog,
+        clear_secret,
         relays_reset: Some(relays_reset),
         relays_health: Some(relays_health),
         // the Registry name /index/static advertises: the operator's
@@ -1467,25 +1498,6 @@ pub async fn serve(
         // process's own bind address
         public_url: Some(public_url),
     };
-    // A restart races the previous instance's dying listener for the
-    // port, and losing that race used to cost the whole session: the
-    // client degrades to its file fallback for as long as it runs.
-    // Retry while the old socket drains; only a real collision (a
-    // foreign process holding the port) surfaces as an error.
-    let mut bound = None;
-    for attempt in 0..50 {
-        match tokio::net::TcpListener::bind(addr).await {
-            Ok(listener) => {
-                bound = Some(listener);
-                break;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && attempt < 49 => {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-            Err(err) => return Err(err.into()),
-        }
-    }
-    let listener = bound.expect("the last retry returned the error instead");
     axum::serve(listener, router(state)).await?;
     Ok(())
 }
@@ -1725,6 +1737,7 @@ mod tests {
         let catalog = sample_catalog();
         let router = router(ServerState {
             document: Arc::new(catalog.clone()),
+            clear_secret: None,
             relays_reset: None,
             relays_health: None,
             public_url: None,
@@ -1777,6 +1790,7 @@ mod tests {
     async fn relays_endpoint_serves_health() {
         let router = router(ServerState {
             document: Arc::new(sample_catalog()),
+            clear_secret: None,
             relays_reset: None,
             relays_health: None,
             public_url: None,
@@ -1832,6 +1846,7 @@ mod tests {
 
         let router = router(ServerState {
             document: Arc::new(sample_catalog()),
+            clear_secret: None,
             relays_reset: None,
             relays_health: Some(map),
             public_url: None,
@@ -1919,19 +1934,20 @@ mod tests {
         assert_eq!(catalog.document().apps[0].publisher.nip05, None);
     }
 
-    /// The cache clear: refused on a hosted indexd outright, refused
-    /// locally without the client's header (a cross-site POST), and
-    /// honoured with it.
+    /// The cache clear: refused without a secret (a hosted indexd),
+    /// refused without the header (a cross-site POST) or with the wrong
+    /// value (another local program), honoured with the secret.
     #[tokio::test(flavor = "multi_thread")]
-    async fn cache_clear_is_local_and_needs_the_header() {
+    async fn cache_clear_needs_the_starting_process_secret() {
         async fn serve_with(
-            public_url: Option<&str>,
+            clear_secret: Option<&str>,
         ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
             let router = router(ServerState {
                 document: Arc::new(sample_catalog()),
+                clear_secret: clear_secret.map(str::to_string),
                 relays_reset: None,
                 relays_health: None,
-                public_url: public_url.map(str::to_string),
+                public_url: Some("http://127.0.0.1:7780".into()),
             });
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -1941,12 +1957,11 @@ mod tests {
             (addr, server)
         }
         let agent = ureq::AgentBuilder::new().build();
-        let status = |addr: std::net::SocketAddr, header: bool| {
+        let status = |addr: std::net::SocketAddr, header: Option<&str>| {
             let request = agent.post(&format!("http://{addr}/v1/cache"));
-            let request = if header {
-                request.set(CLEAR_CACHE_HEADER, "1")
-            } else {
-                request
+            let request = match header {
+                Some(value) => request.set(CLEAR_CACHE_HEADER, value),
+                None => request,
             };
             match request.call() {
                 Ok(response) => response.status(),
@@ -1955,13 +1970,23 @@ mod tests {
             }
         };
 
-        let (hosted, server) = serve_with(Some("https://index.example.com")).await;
-        assert_eq!(tokio::task::block_in_place(|| status(hosted, true)), 403);
+        let (hosted, server) = serve_with(None).await;
+        assert_eq!(
+            tokio::task::block_in_place(|| status(hosted, Some("1"))),
+            403
+        );
         server.abort();
 
-        let (local, server) = serve_with(Some("http://127.0.0.1:7780")).await;
-        assert_eq!(tokio::task::block_in_place(|| status(local, false)), 403);
-        assert_eq!(tokio::task::block_in_place(|| status(local, true)), 200);
+        let (local, server) = serve_with(Some("s3cret")).await;
+        assert_eq!(tokio::task::block_in_place(|| status(local, None)), 403);
+        assert_eq!(
+            tokio::task::block_in_place(|| status(local, Some("1"))),
+            403
+        );
+        assert_eq!(
+            tokio::task::block_in_place(|| status(local, Some("s3cret"))),
+            200
+        );
         server.abort();
     }
 
@@ -1991,6 +2016,7 @@ mod tests {
     async fn each_architecture_is_offered_its_own_image() {
         let router = router(ServerState {
             document: Arc::new(TwoArches),
+            clear_secret: None,
             relays_reset: None,
             relays_health: None,
             public_url: None,
@@ -2072,6 +2098,7 @@ mod tests {
     async fn index_static_serves_flatpaks_names() {
         let router = router(ServerState {
             document: Arc::new(sample_catalog()),
+            clear_secret: None,
             relays_reset: None,
             relays_health: None,
             public_url: Some("https://index.example.com".into()),
@@ -2155,6 +2182,7 @@ mod tests {
         catalog.apps[0].location = format!("http://{upstream}/v2/hello/manifests/sha256:00");
         let router = router(ServerState {
             document: Arc::new(catalog),
+            clear_secret: None,
             relays_reset: None,
             relays_health: None,
             public_url: None,
@@ -2203,6 +2231,7 @@ mod tests {
         catalog.apps[0].location = format!("http://{dead_addr}/v2/hello/manifests/sha256:00");
         let router = router(ServerState {
             document: Arc::new(catalog),
+            clear_secret: None,
             relays_reset: None,
             relays_health: None,
             public_url: None,

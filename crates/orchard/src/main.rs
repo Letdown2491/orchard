@@ -23,11 +23,69 @@ pub fn indexd_addr() -> std::net::SocketAddr {
     std::net::SocketAddr::from(([127, 0, 0, 1], INDEXD_PORT))
 }
 
-/// Start indexd on its own thread with its own tokio runtime. Errors are
-/// non-fatal for the MVP: the client falls back to reading the catalog file
-/// directly (and indexd has no other MVP duty).
+/// Set once this process holds the indexd port. Until then (or ever,
+/// when another program holds it) nothing on that port is ours, so the
+/// client reads none of it.
+static INDEXD_BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The URL of `path` on this session's own indexd, or None when this
+/// process doesn't hold the port: whatever answers there then is some
+/// other program, and its catalog, pins and index must not be trusted.
+pub fn indexd_url(path: &str) -> Option<String> {
+    INDEXD_BOUND
+        .load(std::sync::atomic::Ordering::Acquire)
+        .then(|| format!("http://{}{path}", indexd_addr()))
+}
+
+/// The secret a cache clear presents to this session's indexd.
+pub fn clear_secret() -> &'static str {
+    static SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SECRET.get_or_init(|| {
+        nostr::prelude::Keys::generate()
+            .secret_key()
+            .to_secret_hex()
+    })
+}
+
+/// Bind the indexd port, retrying briefly while a previous session's
+/// socket drains.
+fn bind_indexd() -> std::io::Result<std::net::TcpListener> {
+    let mut attempt = 0;
+    loop {
+        match std::net::TcpListener::bind(indexd_addr()) {
+            Ok(listener) => return Ok(listener),
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && attempt < 20 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Start indexd on a port this process has bound itself, with its own
+/// tokio runtime, and point the `orchard` flatpak remote at it. When the
+/// port is taken, indexd doesn't start, the client reads nothing from
+/// the port, and the remote is disabled: another program answering
+/// there could otherwise serve the catalog and every update.
 fn start_indexd(catalog: orchard_core::CatalogFile, settings: orchard_core::SettingsHandle) {
-    let addr = indexd_addr();
+    let listener = match bind_indexd().and_then(|listener| {
+        listener.set_nonblocking(true)?;
+        Ok(listener)
+    }) {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!(
+                "indexd could not take {}: {err}; the Orchard channel and remote stay off",
+                indexd_addr()
+            );
+            std::thread::spawn(|| {
+                let _ = orchard_flatpak::disable_oci_remote().output();
+            });
+            return;
+        }
+    };
+    INDEXD_BOUND.store(true, std::sync::atomic::Ordering::Release);
     std::thread::Builder::new()
         .name("orchard-indexd".into())
         .spawn(move || {
@@ -45,51 +103,49 @@ fn start_indexd(catalog: orchard_core::CatalogFile, settings: orchard_core::Sett
             // the settings handle stays live: relay edits in the
             // client's settings page reach the relay session and the
             // crawlers within a second, no restart
-            if let Err(err) = runtime.block_on(orchard_indexd::serve(
-                addr,
-                std::sync::Arc::new(catalog),
-                None,
-                settings,
-                cache,
-            )) {
+            let served = runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener)?;
+                orchard_indexd::serve_on(
+                    listener,
+                    std::sync::Arc::new(catalog),
+                    format!("http://{}", indexd_addr()),
+                    settings,
+                    cache,
+                    Some(clear_secret().to_string()),
+                )
+                .await
+            });
+            if let Err(err) = served {
                 eprintln!("indexd failed: {err:#}");
             }
         })
         .expect("failed to spawn indexd thread");
-    // the UI's first fetches (profiles, graph) fire within
-    // milliseconds; give the server's bind a moment, or the client
-    // degrades for an hour over a lost race
-    for _ in 0..40 {
-        if std::net::TcpStream::connect(addr).is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
 
-    // Issue #7, the bulk seam: register the shim as a real flatpak
-    // remote (`flatpak remote-add --if-not-exists --user orchard
-    // oci+http://...`). Idempotent, best-effort, off the startup path:
-    // a failure leaves the client working as before (installs through
-    // its own plumbing) while `flatpak install orchard/...` and GNOME
-    // Software just do not see the remote. Runs after the bind so the
-    // summary fetch the registration triggers has something to read.
+    // Issue #7, the bulk seam: the shim is a real flatpak remote, so
+    // `flatpak install orchard/...` and GNOME Software see Orchard's
+    // apps. Added if missing, then pointed at this session's port and
+    // enabled (a same-named remote added by hand is taken back), and
+    // disabled again when the app quits. Off the startup path: a
+    // failure leaves the client working through its own plumbing.
     std::thread::Builder::new()
         .name("flatpak-remote".into())
-        .spawn(move || {
-            let url = format!("oci+http://{addr}");
-            match orchard_flatpak::ensure_oci_remote(&url).output() {
-                Ok(output) if output.status.success() => {
-                    println!("flatpak remote registered: {url}");
-                }
-                Ok(output) => {
-                    eprintln!(
-                        "flatpak remote registration failed ({}): {}",
+        .spawn(|| {
+            let url = format!("oci+http://{}", indexd_addr());
+            for mut cmd in [
+                orchard_flatpak::ensure_oci_remote(&url),
+                orchard_flatpak::point_oci_remote(&url),
+            ] {
+                match cmd.output() {
+                    Ok(output) if output.status.success() => {}
+                    Ok(output) => eprintln!(
+                        "flatpak remote setup failed ({}): {}",
                         output.status,
                         String::from_utf8_lossy(&output.stderr).trim()
-                    );
+                    ),
+                    Err(err) => eprintln!("flatpak remote setup failed: {err}"),
                 }
-                Err(err) => eprintln!("flatpak remote registration failed: {err}"),
             }
+            println!("flatpak remote ready: {url}");
         })
         .expect("failed to spawn flatpak-remote thread");
 }
@@ -177,6 +233,20 @@ fn main() {
                     root
                 },
             );
+            // the last window closing ends the app, and the remote goes
+            // off with it: no session, nothing trustworthy on the port
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.on_app_quit(|_| async {
+                if crate::indexd_url("").is_some() {
+                    let _ = orchard_flatpak::disable_oci_remote().spawn();
+                }
+            })
+            .detach();
             // dropping the task would cancel the window
             cx.spawn(async move |cx| match window.await {
                 Ok(_) => cx.update(|cx| cx.activate(true)),

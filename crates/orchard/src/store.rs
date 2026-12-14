@@ -2331,11 +2331,12 @@ impl StoreRoot {
     /// refills from the relays within seconds.
     fn clear_event_cache(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let agent = http_agent();
-            let _ = agent
-                .post(&format!("http://127.0.0.1:{INDEXD_PORT}/v1/cache"))
-                .set(orchard_indexd::CLEAR_CACHE_HEADER, "1")
-                .call();
+            if let Some(url) = crate::indexd_url("/v1/cache") {
+                let _ = http_agent()
+                    .post(&url)
+                    .set(orchard_indexd::CLEAR_CACHE_HEADER, crate::clear_secret())
+                    .call();
+            }
             // the writer's next tick (3s) does the actual emptying;
             // one extra beat keeps the reading honest
             cx.background_executor()
@@ -2637,11 +2638,8 @@ impl StoreRoot {
                 let (offered, origin) = cx
                     .background_executor()
                     .spawn(async move {
-                        let url = format!("http://{}/index/static", crate::indexd_addr());
-                        let offered = http_agent()
-                            .get(&url)
-                            .call()
-                            .ok()
+                        let offered = crate::indexd_url("/index/static")
+                            .and_then(|url| http_agent().get(&url).call().ok())
                             .and_then(|response| response.into_json().ok())
                             .is_some_and(|index| orchard_indexd::index_offers(&index, &ref_, &digest));
                         let origin =
@@ -9547,11 +9545,16 @@ fn http_agent() -> ureq::Agent {
         .clone()
 }
 
+/// GET `path` from this session's own indexd. An error, not a request,
+/// when this process doesn't hold the port (see [`crate::indexd_url`]).
+fn indexd_get(path: &str) -> anyhow::Result<ureq::Response> {
+    let url = crate::indexd_url(path)
+        .ok_or_else(|| anyhow::anyhow!("Orchard's local service isn't running"))?;
+    Ok(http_agent().get(&url).call()?)
+}
+
 fn load_orchard_catalog() -> Vec<StoreApp> {
-    let agent = http_agent();
-    let catalog: Option<CatalogFile> = agent
-        .get(&format!("http://127.0.0.1:{INDEXD_PORT}/v1/catalog"))
-        .call()
+    let catalog: Option<CatalogFile> = indexd_get("/v1/catalog")
         .ok()
         .and_then(|response| response.into_json::<CatalogFile>().ok())
         .or_else(|| {
@@ -9572,11 +9575,7 @@ fn load_orchard_catalog() -> Vec<StoreApp> {
 /// The raw kind 0 metadata per pubkey from indexd, for merging a new
 /// display name against the author's existing profile.
 fn fetch_profile_raws() -> anyhow::Result<std::collections::BTreeMap<String, String>> {
-    let agent = http_agent();
-    let file: orchard_core::ProfilesFile = agent
-        .get(&format!("http://127.0.0.1:{INDEXD_PORT}/v1/profiles"))
-        .call()?
-        .into_json()?;
+    let file: orchard_core::ProfilesFile = indexd_get("/v1/profiles")?.into_json()?;
     Ok(file.profiles)
 }
 
@@ -9614,10 +9613,7 @@ struct RelayStatus {
 /// daemon not up, the endpoint missing) leaves the map empty and the
 /// UI shows no badges: the poll simply retries.
 fn load_relay_health() -> std::collections::BTreeMap<String, RelayStatus> {
-    let agent = http_agent();
-    let response = agent
-        .get(&format!("http://127.0.0.1:{INDEXD_PORT}/v1/relays"))
-        .call();
+    let response = indexd_get("/v1/relays");
     let Ok(response) = response else {
         return Default::default();
     };
@@ -9669,11 +9665,7 @@ type ReviewsIndex = (
 );
 
 fn load_reviews() -> anyhow::Result<ReviewsIndex> {
-    let agent = http_agent();
-    let file: orchard_core::ReviewsFile = agent
-        .get(&format!("http://127.0.0.1:{INDEXD_PORT}/v1/reviews"))
-        .call()?
-        .into_json()?;
+    let file: orchard_core::ReviewsFile = indexd_get("/v1/reviews")?.into_json()?;
     let mut grouped: HashMap<String, Vec<orchard_core::Review>> = HashMap::new();
     for review in file.reviews {
         grouped
@@ -9687,11 +9679,7 @@ fn load_reviews() -> anyhow::Result<ReviewsIndex> {
 /// Fetch the reviewer contact-list graph from indexd. Blocking: runs
 /// on the background pool.
 fn load_graph() -> anyhow::Result<std::collections::BTreeMap<String, Vec<String>>> {
-    let agent = http_agent();
-    let file: orchard_core::GraphFile = agent
-        .get(&format!("http://127.0.0.1:{INDEXD_PORT}/v1/graph"))
-        .call()?
-        .into_json()?;
+    let file: orchard_core::GraphFile = indexd_get("/v1/graph")?.into_json()?;
     Ok(file.graph)
 }
 
