@@ -1008,6 +1008,23 @@ async fn index_static(
         .into_response()
 }
 
+/// Whether an `/index/static` document offers `ref_` as exactly the
+/// image `digest`. A remote serves apps by ref alone, so a ref two
+/// publishers both list, or one that moved to another release, is not
+/// an offer of the image the caller verified. The same image may repeat:
+/// an app built for two platforms has a row for each.
+pub fn index_offers(index: &serde_json::Value, ref_: &str, digest: &str) -> bool {
+    let digests: Vec<_> = index["Results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|repository| repository["Images"].as_array().into_iter().flatten())
+        .filter(|image| image["Labels"][crate::ANNOTATION_FLATPAK_REF] == ref_)
+        .map(|image| image["Digest"].as_str())
+        .collect();
+    !digests.is_empty() && digests.iter().all(|found| *found == Some(digest))
+}
+
 /// GET /v2/: the distribution API ping some clients make first.
 async fn v2_ping() -> &'static str {
     "{}"
@@ -1894,6 +1911,34 @@ mod tests {
         assert_eq!(tokio::task::block_in_place(|| status(local, false)), 403);
         assert_eq!(tokio::task::block_in_place(|| status(local, true)), 200);
         server.abort();
+    }
+
+    #[test]
+    fn an_index_offers_only_the_one_image_verified() {
+        let image = |ref_: &str, digest: &str| serde_json::json!({"Digest": digest, "Labels": {"org.flatpak.ref": ref_}});
+        let index = serde_json::json!({"Results": [
+            {"Name": "a", "Images": [image("app/a/x86_64/stable", "sha256:1"), image("app/a/aarch64/stable", "sha256:2")]},
+            {"Name": "b", "Images": [image("app/twin/x86_64/stable", "sha256:3")]},
+            {"Name": "c", "Images": [image("app/twin/x86_64/stable", "sha256:4")]},
+        ]});
+        assert!(index_offers(&index, "app/a/x86_64/stable", "sha256:1"));
+        // another release, another arch, not listed
+        assert!(!index_offers(&index, "app/a/x86_64/stable", "sha256:9"));
+        assert!(!index_offers(&index, "app/a/x86_64/stable", "sha256:2"));
+        assert!(!index_offers(&index, "app/gone/x86_64/stable", "sha256:1"));
+        // one image listed for two platforms is still one image
+        let twice = serde_json::json!({"Results": [{"Name": "a", "Images": [
+            image("app/a/x86_64/stable", "sha256:1"), image("app/a/x86_64/stable", "sha256:1"),
+        ]}]});
+        assert!(index_offers(&twice, "app/a/x86_64/stable", "sha256:1"));
+        // two publishers list it: flatpak would pick one
+        assert!(!index_offers(&index, "app/twin/x86_64/stable", "sha256:3"));
+        assert!(!index_offers(&index, "app/twin/x86_64/stable", "sha256:4"));
+        assert!(!index_offers(
+            &serde_json::json!({}),
+            "app/a/x86_64/stable",
+            "sha256:1"
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread")]

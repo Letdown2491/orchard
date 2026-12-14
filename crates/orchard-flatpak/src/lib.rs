@@ -109,6 +109,28 @@ pub fn install_ref(ref_: &str, remote: &str, scope: Scope, no_deps: bool) -> Com
     cmd
 }
 
+/// [`install_ref`] for an app that's already deployed from some other
+/// remote: flatpak refuses a plain install then. The old deploy stays
+/// when the new one can't be fetched (seen on flatpak 1.16.6).
+pub fn reinstall_ref(ref_: &str, remote: &str, scope: Scope, no_deps: bool) -> Command {
+    let mut cmd = flatpak_command();
+    cmd.args(["install", scope.flag(), "-y", "--reinstall"]);
+    if no_deps {
+        cmd.arg("--no-deps");
+    }
+    cmd.args([remote, ref_]);
+    cmd
+}
+
+/// The remote a deployed ref came from, or None when it isn't deployed.
+pub fn installed_origin(scope: Scope, ref_: &str) -> Option<String> {
+    let mut cmd = flatpak_command();
+    cmd.args(["info", scope.flag(), "--show-origin", ref_]);
+    let out = cmd.output().ok().filter(|out| out.status.success())?;
+    let origin = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!origin.is_empty()).then_some(origin)
+}
+
 /// Whether a ref is deployed in a scope: the exit status of
 /// `flatpak info <scope> <ref>`. Deployments do not cross scopes for
 /// install-time dependency checks, so each scope asks for itself.
@@ -849,6 +871,29 @@ mod tests {
         let args = arg_strings(&cmd);
         let tail: Vec<String> = args.iter().skip(args.len() - 4).cloned().collect();
         assert_eq!(tail, ["update", "--user", "--appstream", "flatpark"]);
+    }
+
+    #[test]
+    fn reinstall_ref_replaces_a_deploy_from_another_remote() {
+        let args = arg_strings(&reinstall_ref(
+            "app/x/x86_64/stable",
+            "orchard",
+            Scope::User,
+            true,
+        ));
+        let tail: Vec<String> = args.iter().skip(args.len() - 7).cloned().collect();
+        assert_eq!(
+            tail,
+            [
+                "install",
+                "--user",
+                "-y",
+                "--reinstall",
+                "--no-deps",
+                "orchard",
+                "app/x/x86_64/stable"
+            ]
+        );
     }
 
     #[test]

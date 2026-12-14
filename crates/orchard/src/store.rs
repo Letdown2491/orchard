@@ -2580,12 +2580,15 @@ impl StoreRoot {
             let pinned = app.pinned_digest.clone();
             let mut app = app;
             let assets = app.oci_assets.clone();
-            // An image layout needs flatpak 1.17. Ask before anything is
-            // downloaded, and above all before an update uninstalls the
-            // version that works. An unreadable version is let through:
-            // flatpak gives its own answer.
+            // An image layout needs flatpak 1.17. An older one installs
+            // the same image from the client's own remote instead, once
+            // the checks below agree it's the same one. A local layout
+            // has no remote to fall back on. An unreadable version is
+            // let through: flatpak gives its own answer.
+            let local_layout = matches!(location, oci::Location::OciDir(_));
+            let mut old_flatpak = false;
             let image_install = !remote_install
-                && (assets.is_some() || matches!(location, oci::Location::OciDir(_)));
+                && (assets.is_some() || local_layout);
             if image_install {
                 let version = cx
                     .background_executor()
@@ -2594,6 +2597,8 @@ impl StoreRoot {
                 if let Some((major, minor)) =
                     version.filter(|version| *version < orchard_flatpak::IMAGE_INSTALL_SINCE)
                 {
+                    old_flatpak = true;
+                    if local_layout {
                     let _ = this.update(cx, |this, cx| {
                         this.jobs.remove(&app.app_id);
                         this.fail(format!(
@@ -2603,6 +2608,7 @@ impl StoreRoot {
                         cx.notify();
                     });
                     return;
+                    }
                 }
             }
             let report = if remote_install {
@@ -2659,6 +2665,44 @@ impl StoreRoot {
                     .spawn(async move { oci::verify_with_assets(&location, pinned.as_deref(), assets.as_deref()) })
                     .await
             };
+
+            // The remote serves by ref, not by digest: it must offer the
+            // very image just verified, or nothing happens. An app that
+            // came from another remote is switched over with a reinstall.
+            let mut switch_origin = false;
+            if old_flatpak && let Ok(report) = &report {
+                let ref_ = report.flatpak_ref.clone().unwrap_or_default();
+                let digest = report.digest.clone();
+                let (offered, origin) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let url = format!("http://{}/index/static", crate::indexd_addr());
+                        let offered = http_agent()
+                            .get(&url)
+                            .call()
+                            .ok()
+                            .and_then(|response| response.into_json().ok())
+                            .is_some_and(|index| orchard_indexd::index_offers(&index, &ref_, &digest));
+                        let origin =
+                            orchard_flatpak::installed_origin(orchard_flatpak::Scope::User, &ref_);
+                        (offered, origin)
+                    })
+                    .await;
+                if !offered {
+                    let _ = this.update(cx, |this, cx| {
+                        this.jobs.remove(&app.app_id);
+                        this.fail(format!(
+                            "This version of {} can't be installed with your Flatpak, which is older than 1.17. Updating Flatpak fixes it. Nothing was changed.",
+                            app.name
+                        ));
+                        cx.notify();
+                    });
+                    return;
+                }
+                switch_origin =
+                    origin.is_some_and(|origin| origin != orchard_flatpak::REMOTE_NAME);
+            }
+            let remote_install = remote_install || old_flatpak;
 
             // The runtime pre-flight. Flatpak's oci: path does not
             // resolve runtimes from remotes the way a classic install
@@ -2928,6 +2972,13 @@ impl StoreRoot {
                                 orchard_flatpak::install_bundle(
                                     &crate::cache::artifact_file(&app.app_id, &digest),
                                 )
+                            } else if switch_origin {
+                                orchard_flatpak::reinstall_ref(
+                                    flatpak_ref.as_deref().unwrap_or_default(),
+                                    orchard_flatpak::REMOTE_NAME,
+                                    orchard_flatpak::Scope::User,
+                                    no_deps,
+                                )
                             } else if remote_install {
                                 orchard_flatpak::install_ref(
                                     flatpak_ref.as_deref().unwrap_or_default(),
@@ -2967,7 +3018,7 @@ impl StoreRoot {
                         // the remote path's in-place update: flatpak
                         // update from the origin remote, no uninstall
                         let app_step = |no_deps: bool| {
-                            if remote_install && updating {
+                            if remote_install && updating && !switch_origin {
                                 orchard_flatpak::update_ref(
                                     orchard_flatpak::Scope::User,
                                     &app.app_id,
