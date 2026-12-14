@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.6 (unreleased)
+## v0.5.6 (2026-12-13)
 
 A small fix release for publishers making their first release, and for anyone on an older flatpak.
 
