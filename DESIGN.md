@@ -25,7 +25,7 @@ client, not a gatekeeper.**
 | Install scope | User scope for Orchard apps (flatpak's system-scope image install is broken upstream); Flathub installs stay system scope. Carried scope mismatch: GNOME Software may show remote apps as available-but-not-installed until it queries the user installation too |
 | Runtime pre-flight | A publisher install deploys the artifact's own `runtime=` first: already user-deployed, plain install; system-deployed, `--no-deps` (flatpak's `oci:` path never resolves runtimes from remotes, but run time resolves them across installations); deployed nowhere, the runtime installs from the serving remote, user scope first, system scope under polkit |
 | Rendezvous relays | A small, public, versioned relay set; every publisher's manifest must include the Orchard-run relay (`wss://relay.orchard.rocks`), enforced by orchard-publish |
-| Identity for publishing | NIP-46 remote signer; the client never sees a secret key, the signer's pubkey is the identity |
+| Identity for publishing | NIP-46 remote signer; the client never sees a secret key, the signer's pubkey is the identity. The GUI's sign-in (reviews) works this way today; `orchard-publish` still signs with a key file or `ORCHARD_NSEC` until #44 (0.7.0) brings NIP-46 to the publisher |
 | Reviews | One per identity per app (kind 30065, parameterized replaceable); editing is republishing, the composer pre-fills an existing review |
 | App id ownership | Decided 2026-12-07 (issue #10), ships in 0.7.0. One owner per app id, proven from the id itself (repository proof for `io.github.<account>.*`, an app-id file on the domain for other ids), with first received as the fallback; non-owners are hidden. Rules in "App id ownership" under Trust without review |
 | Confirmations | One confirm modal for every consequential action (install, update, remove, job cancel, settings clears); no two-press arming, nothing configurable |
@@ -182,8 +182,9 @@ Zapstore publishers readable on Orchard day one:
   asset is not a Flatpak target (skipped for install, kept for display),
   and absence of any installable target still lists the row with no
   install. Older asset shapes keep their own disambiguation and need no
-  `T` (registry `oci:`/`docker://` locations, Flatpak MIME or bundle
-  filename).
+  `T` (registry `docker://` locations, Flatpak MIME or bundle filename).
+  Since 0.6.0 readers drop `oci:` locations from relay events: they name a
+  path on the reader's own machine, never a publisher's artifact.
   Unknown tags need not prevent other clients from reading compatible assets,
   but MIME and platform alone cannot distinguish Flatpak OCI from other OCI
   targets. Orchard does not infer a Flatpak target for untagged component graphs.
@@ -387,7 +388,7 @@ sandbox; bump the pin with the runtime the publish manifest targets, and wipe
 | M4 | Permissions viewer (built, reads the real sandbox from the artifact); `orchard://` scheme handler | done |
 | M5 | Publish CLI: manifest → build → push → sign → events, proven live against a TLS registry | done |
 | M6 | Reviews, review trust, circle + two-hop graph, self-distribution (Orchard publishes itself through the ordinary path), rendezvous topology | code complete 2026-10-11 |
-| M7 | The public loop: tags ship through CI to ghcr, install and update through the GUI | v0.1.0 through v0.5.4 shipped; the 0.3.0 to 0.4.0 self-update proven live 2026-11-04 |
+| M7 | The public loop: tags ship through CI to ghcr, install and update through the GUI | v0.1.0 through v0.5.6 shipped, 0.6.0 in preparation; the 0.3.0 to 0.4.0 self-update proven live 2026-11-04 |
 | M8 | Headless CLI on the multiplexed binary: job engine extraction, search/info/install/update/remove/list, relays | design agreed 2026-10-21 |
 
 **M7 open items:**

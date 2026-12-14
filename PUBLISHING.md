@@ -334,13 +334,8 @@ read time, so there is nothing to keep in sync.
 
 Details worth knowing:
 
-- `--prove` needs `GITHUB_TOKEN` in the environment, with `contents:
-  write` on the repository. Without the token the step skips with a
-  note and the repo keeps whatever proof it has; the publish itself is
-  unaffected either way.
-- The token route is GitHub-only today. A manifest whose repository
-  points at another forge prints a note and proves nothing; the client
-  shows such a listing as unverified rather than guessing.
+- `--prove` needs `GITHUB_TOKEN` in the environment, with `contents: write` on the repository. Without it the run stops with an error after the events are published, and the repository keeps whatever proof it had.
+- The token route is GitHub-only today, and `repository` must be exactly `https://github.com/<owner>/<repo>`: anything else fails `--prove` with an error. A listing that names another forge can still publish without `--prove`; the client shows it as unverified rather than guessing.
 - Until the repository is public, the raw URL does not resolve and the
   client honestly shows unverified.
 - In the client, a proven listing wears a check beside the repository
@@ -571,10 +566,7 @@ wrong one:
   reusable workflow skips signing when the caller carries no
   MINISIGN_SECRET_KEY, since for a caller the key is optional and the
   Nostr events still pin the digests.
-- **Public key**: self-publish uploads the committed
-  `packaging/minisign.pub` next to the signature; a reusable-workflow
-  caller must publish their public key themselves (it lives in their
-  repo, which is fine: verifiers need it by some channel).
+- **Public key**: `release.yml`'s `notes` job attaches the committed `packaging/minisign.pub` to the release, once (several jobs uploading it at the same moment deleted it under each other, issue #48); a reusable-workflow caller must publish their public key themselves (it lives in their repo, which is fine: verifiers need it by some channel).
 
 Release notes are the changelog: release.yml's final `notes` job sets
 the release body from the tag's CHANGELOG section, once, after every
@@ -728,10 +720,23 @@ repository for reuse, point the listing at the PNG.
 
 Four changes can need action from a publisher. Each says who it affects and what to do.
 
-- **The reusable workflow requires `orchard-ref`.** It used to default to `main`, which built whatever the default branch held, with your signing key in the environment. If you call the workflow, set `orchard-ref` to the same tag as your `uses:` pin (`v0.5.5`). Without it, GitHub refuses the run before any job starts, with "Input required and not supplied: orchard-ref". A caller still pinned to an older tag is unaffected until it bumps the pin. If you run `orchard-publish` directly (as `self-publish.yml` does), nothing changes.
+- **The reusable workflow requires `orchard-ref`.** It used to default to `main`, which built whatever the default branch held, with your signing key in the environment. If you call the workflow, set `orchard-ref` to the same tag as your `uses:` pin, and use 0.5.6 or later: 0.5.5's own workflow skipped every job when another repository called it (issue #46, see the next section). Without it, GitHub refuses the run before any job starts, with "Input required and not supplied: orchard-ref". A caller still pinned to an older tag is unaffected until it bumps the pin. If you run `orchard-publish` directly (as `self-publish.yml` does), nothing changes.
 - **Symlinks ship correctly now, so trees with symlinks need a republish.** Earlier publishers wrote each symlink pointing at its own path on the build machine, so every link dangled once installed. Run `find <tree> -type l`; if it prints anything, publish a new version with 0.5.5 so installed copies update to a working one. Trees without symlinks build to the same bytes as before. If you carried your own patch for this bug in a pinned copy of the publisher, drop it when you move to 0.5.5: the fix is upstream, and the old patch no longer applies.
-- **`key-file` resolves against the manifest's folder,** like `tree` and `description-file`. If your path only works relative to where you run the publisher, 0.5.x still finds it and prints a warning; from 0.6.0 it's an error. Move the path to be relative to the manifest, or set `ORCHARD_NSEC`.
+- **`key-file` resolves against the manifest's folder,** like `tree` and `description-file`. If your path only works relative to where you run the publisher, 0.5.x still finds it and prints a warning. Move the path to be relative to the manifest, or set `ORCHARD_NSEC`; 0.6.0 removes the fallback (see below).
 - **`--prove` with `--skip-relays` is an error.** The proof records the events a run publishes, so a run that publishes nothing has nothing to prove; the flag used to be ignored silently. Drop whichever one you didn't mean.
+
+## Upgrading to 0.5.6
+
+- **Calling the reusable workflow:** move both the `uses: ...orchard-publish.yml@` pin and `orchard-ref` to `v0.5.6` or later. Your calling workflow also needs `permissions: contents: write` and `packages: write`, or GitHub refuses the run at startup; the template caller has them.
+- **First release to ghcr.io:** a new package starts private, so the upload succeeds with a warning and signing refuses. Make the package public, then re-run the signing job.
+
+## Upgrading to 0.6.0
+
+- **Callers of the reusable workflow** move both pins to `v0.6.0`.
+- **`key-file` is read against the manifest's folder only.** The 0.5.x fallback to the working directory is gone, so a path that only worked from where you ran the publisher is now an error. Make it relative to the manifest, or set `ORCHARD_NSEC`.
+- **The manifest is checked the way readers check the listing.** `app.id` must be a valid flatpak app id, and `homepage`, `icon` and every `screenshots` entry must be http(s) web addresses; `repository` may also be a `nostr://` git repository. A manifest that fails stops before anything is built, pushed or signed, where 0.5.x published a listing that showed up nowhere or lost its links.
+- **`--prove` needs exactly `https://github.com/<owner>/<repo>`.** A link with more path (such as `/tree/main`) never earned a check mark in the app, and now fails the proof up front. Point `repository` at the repository itself.
+- **`oci:` asset locations are ignored by readers.** They name a path on the reader's own machine. Publish to a registry (`docker://`) or an https URL.
 
 ## Cutting an Orchard release (self)
 
@@ -742,7 +747,7 @@ order; the sequence that works:
 1. Write the CHANGELOG.md section first (header `## vX.Y.Z (date)`):
    `release.yml`'s `notes` job sets the GitHub release body from it,
    and the self manifest's `notes` should compress the same changes
-   into the one line clients render.
+   into the one line clients render. When publishers must act (a new pin, a refused manifest, a removed fallback), add an "Upgrading to X.Y.Z" section to this guide too.
 2. Bump the version in both frozen-together places:
    `self/orchard.publish.toml` `[release] version` and the workspace
    `Cargo.toml` (all crates inherit; the six `orchard*` entries in

@@ -61,9 +61,7 @@ guide.
 
 ## Install
 
-Any Linux desktop with flatpak. The two commands below need flatpak 1.17 or newer (check with `flatpak --version`); on an older one, such as Ubuntu 26.04's 1.16, install with `flatpak remote-add --user --if-not-exists orchard-rocks oci+https://apps.orchard.rocks` and `flatpak install --user orchard-rocks rocks.orchard.Orchard` instead. The client itself is a native flatpak
-app (x86_64, aarch64), installed per-user. The release is two commands
-away, pinned to the exact bytes it signed:
+Any Linux desktop with flatpak. The two commands below need flatpak 1.17 or newer (check with `flatpak --version`); on an older one, such as Ubuntu 26.04's 1.16, install with `flatpak remote-add --user --if-not-exists orchard-rocks oci+https://apps.orchard.rocks` and `flatpak install --user orchard-rocks rocks.orchard.Orchard` instead. The client itself is a native flatpak app (x86_64, aarch64), installed per-user. The release is two commands away, pinned to the exact bytes it signed:
 
     curl -LO https://github.com/Letdown2491/orchard/releases/latest/download/orchard-linux-x86_64.oci.tgz
     flatpak install --user -y oci-archive:orchard-linux-x86_64.oci.tgz

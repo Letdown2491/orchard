@@ -2695,11 +2695,15 @@ impl StoreRoot {
         cx.notify();
     }
 
-    /// Publisher channel: verify the registry manifest against the pinned
-    /// digest, then hand flatpak the image location. The install refuses to
-    /// start on digest mismatch.
-    /// `replace` takes over a build another source installed: it always
-    /// installs from Orchard's side, never updates from the old origin.
+    /// Publisher channel: check the artifact against its pinned digest,
+    /// then deploy it. Three paths: a registry image installs from the
+    /// `orchard` remote, and only while this session's index offers the
+    /// verified digest (see [`check_offer`]); a bundle downloads,
+    /// verifies and installs with `--bundle`; an image layout verifies
+    /// and installs directly, or on Flatpak older than 1.17 falls back
+    /// to the remote. Nothing starts on a digest mismatch. `replace`
+    /// takes over a build another source installed: it always installs
+    /// from Orchard's side, never updates from the old origin.
     fn verify_then_install(
         &mut self,
         app: StoreApp,
@@ -3313,8 +3317,9 @@ impl StoreRoot {
     }
 
     /// The publisher key whose artifact is deployed for an installed
-    /// app, recorded at install time: the update path compares the
-    /// row's key against it to warn about updates from a new key.
+    /// app, recorded once a job has finished deploying it (see
+    /// [`settle_installed_from`]): the update path compares the row's
+    /// key against it to warn about updates from a new key.
     fn installed_from(&self, app_id: &str) -> Option<&str> {
         self.continuity
             .installed_from

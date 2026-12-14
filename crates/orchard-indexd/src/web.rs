@@ -564,11 +564,11 @@ pub fn detail_page(
     )
 }
 
-/// The cache header for both pages.
 /// The pages run no script and load only images: a link that slipped
 /// past the checks still cannot run anything on this origin.
 pub const CONTENT_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src https: http:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/// The cache header for both pages.
 pub fn cache_header() -> &'static str {
     CACHE_HEADER
 }

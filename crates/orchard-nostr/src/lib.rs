@@ -1144,9 +1144,6 @@ impl Feed {
     }
 }
 
-/// When the location embeds its own digest (`docker://…@sha256:…`), it must
-/// agree with the `x` pin; path-style locations (`oci:/dir`) carry no
-/// digest and are checked at install time instead.
 /// Whether an asset's location agrees with its digest pin. An oci
 /// ref pins the digest in its `@sha256:` suffix; a content-addressed
 /// https path (blossom and friends name the file by its own sha256)

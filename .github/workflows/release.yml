@@ -241,8 +241,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          # the changelog is hard-wrapped at editing width; unwrap the
-          # continuation lines so each bullet renders as one line
+          # older changelog sections are hard-wrapped (newer ones are
+          # one line per bullet); join any indented continuation lines
+          # so each bullet renders as one line
           awk '
             function flush() { if (buf != "") print buf; buf = "" }
             /^$/ { flush(); print ""; next }
