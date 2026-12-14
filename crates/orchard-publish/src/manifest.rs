@@ -171,26 +171,13 @@ pub fn load(path: &Path) -> Result<Manifest> {
     }
     manifest.artifact.tree = base.join(&manifest.artifact.tree);
     // the key file resolves like the tree and the description: against
-    // the manifest's directory, not wherever the command runs. Before
-    // 0.5.5 it resolved against the working directory, so for the 0.5.x
-    // line a key found only there is still used, with a warning; 0.6.0
-    // drops the fallback.
+    // the manifest's directory, not wherever the command runs
     if let Some(key_file) = manifest
         .publish
         .as_mut()
         .and_then(|publish| publish.key_file.as_mut())
     {
-        let beside = base.join(&*key_file);
-        if !beside.exists() && key_file.is_relative() && key_file.exists() {
-            eprintln!(
-                "warning: key-file {} was found relative to the working directory, not the manifest; \
-                 from 0.6.0 it must be relative to the manifest ({})",
-                key_file.display(),
-                beside.display()
-            );
-        } else {
-            *key_file = beside;
-        }
+        *key_file = base.join(&*key_file);
     }
     Ok(manifest)
 }

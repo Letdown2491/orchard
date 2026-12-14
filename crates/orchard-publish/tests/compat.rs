@@ -280,10 +280,11 @@ fn key_file_resolves_beside_the_manifest() {
     assert_eq!(events(&output)[0].pubkey.to_string(), pubkey(KEY_C));
 }
 
-/// The 0.5.x grace period: a key-file that exists only relative to the
-/// working directory (the pre-0.5.5 rule) still works, with a warning.
+/// A key-file path is read against the manifest's folder only: one
+/// that works only from the working directory is an error (0.5.x
+/// warned and used it).
 #[test]
-fn a_working_directory_key_file_still_works_with_a_warning() {
+fn a_working_directory_key_file_is_not_used() {
     let project = Project::new("keycwd", "", "key-file = \"keys/publisher.key\"");
     // the manifest moves into a subdirectory; the key stays at the root
     std::fs::create_dir_all(project.dir.join("packaging")).unwrap();
@@ -307,10 +308,10 @@ fn a_working_directory_key_file_still_works_with_a_warning() {
         .envs(command.get_envs().filter_map(|(k, v)| Some((k, v?))))
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", std::env::var_os("HOME").unwrap_or_default());
-    let output = run(&mut moved);
-    assert_eq!(events(&output)[0].pubkey.to_string(), pubkey(KEY_C));
+    let output = moved.output().unwrap();
+    assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("from 0.6.0"), "{stderr}");
+    assert!(stderr.contains("packaging/keys/publisher.key"), "{stderr}");
 }
 
 /// A missing key-file is an error that names the path.
