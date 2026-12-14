@@ -4733,7 +4733,11 @@ impl StoreRoot {
                         .get(&app.app_id)
                         .is_some_and(|entry| entry.flagged.contains(pubkey))
                 }).map(|pubkey| {
-                    let authorized = app.successor_to.is_some();
+                    let authorized = self
+                        .continuity
+                        .apps
+                        .get(&app.app_id)
+                        .is_some_and(|entry| handover_from_known_key(entry, app.successor_to.as_deref()));
                     let (label, note) = if authorized {
                         (
                             "Publisher migrated",
@@ -10279,6 +10283,18 @@ fn version_outdated(installed: &str, available: &str) -> bool {
     }
 }
 
+/// Whether a migration names an old key this client already trusted for
+/// the app: seen before, and not itself an unexplained change. Anyone can
+/// sign a statement handing an app id away from a key nobody knew.
+fn handover_from_known_key(
+    entry: &orchard_core::ContinuityKeys,
+    successor_to: Option<&str>,
+) -> bool {
+    successor_to.is_some_and(|old| {
+        entry.keys.iter().any(|key| key == old) && !entry.flagged.iter().any(|key| key == old)
+    })
+}
+
 /// True when a row's publisher is the authorized successor of the key
 /// that installed the app: the recorded installer signed a migration
 /// naming this publisher. The row carries that statement as
@@ -10453,6 +10469,17 @@ mod tests {
         app.successor_to = Some("k".into());
         assert!(handover_authorized(&app, "k"));
         assert!(!handover_authorized(&app, "other"));
+
+        // the badge's version: the old key must be one this client
+        // trusted for the app before the change
+        let entry = orchard_core::ContinuityKeys {
+            keys: vec!["k".into(), "throwaway".into(), "new".into()],
+            flagged: vec!["throwaway".into(), "new".into()],
+        };
+        assert!(handover_from_known_key(&entry, Some("k")));
+        assert!(!handover_from_known_key(&entry, Some("throwaway")));
+        assert!(!handover_from_known_key(&entry, Some("stranger")));
+        assert!(!handover_from_known_key(&entry, None));
     }
 
     #[test]

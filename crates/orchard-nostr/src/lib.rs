@@ -1022,11 +1022,12 @@ impl Feed {
                 published_at,
                 // the newest statement naming this publisher as
                 // successor, if any: the row's handover is authorized
+                // A statement for another app id hands over nothing here.
                 successor_to: self
                     .migrations
                     .iter()
-                    .filter(|((_, _), migration)| {
-                        migration.new_key.as_deref() == Some(author.as_str())
+                    .filter(|((migrated, _), migration)| {
+                        migrated == app_id && migration.new_key.as_deref() == Some(author.as_str())
                     })
                     .max_by_key(|((_, _), migration)| migration.created_at)
                     .map(|((_, old_key), _)| old_key.clone()),
@@ -1839,6 +1840,72 @@ mod tests {
         assert_eq!(feed.newest_catalog_created_at(), None);
         // a fast clock within the allowance is fine
         assert!(feed.absorb(at(60)).unwrap());
+    }
+
+    /// A migration counts only for the app id it names: one signed for
+    /// another app must not vouch for a key here.
+    #[test]
+    fn a_migration_for_another_app_vouches_for_nothing() {
+        let honest = demo_keys();
+        let decoy = Keys::parse("a462984d90b5badd1ddef88f19ee6ad74bfcb06f431afc9b7b6ce2f6dbf6af70")
+            .unwrap();
+        let squatter = Keys::generate();
+        let row = |keys: &Keys, app_id: &str| {
+            let asset = signed(
+                keys,
+                KIND_ASSET,
+                "",
+                vec![
+                    ("i", app_id),
+                    ("x", DIGEST),
+                    ("version", "1.0.0"),
+                    ("oci", "oci:/srv/registry/hello"),
+                    ("runtime", "org.freedesktop.Platform/x86_64/25.08"),
+                ],
+            );
+            let d = format!("{app_id}@1.0.0");
+            let release = signed(
+                keys,
+                KIND_RELEASE,
+                "",
+                vec![
+                    ("d", &d),
+                    ("i", app_id),
+                    ("version", "1.0.0"),
+                    ("c", "stable"),
+                    ("e", asset.id.to_string().as_str()),
+                ],
+            );
+            let listing = signed(
+                keys,
+                KIND_APP,
+                "",
+                vec![("d", app_id), ("name", app_id), ("f", "linux-x86_64")],
+            );
+            [listing, asset, release]
+        };
+        let squatter_key = squatter.get_public_key().unwrap().to_string();
+        let mut feed = Feed::new();
+        absorb_all(&mut feed, &row(&honest, "com.victim.App"));
+        absorb_all(&mut feed, &row(&decoy, "com.decoy.App"));
+        absorb_all(&mut feed, &row(&squatter, "com.victim.App"));
+        // the decoy's own key hands its own app to the squatter
+        absorb_all(
+            &mut feed,
+            &[signed(
+                &decoy,
+                KIND_MIGRATION,
+                "",
+                vec![("d", "com.decoy.App"), ("p", &squatter_key)],
+            )],
+        );
+        let catalog = feed.catalog();
+        let squatted = catalog
+            .apps
+            .iter()
+            .find(|app| app.app_id == "com.victim.App" && app.publisher.pubkey == squatter_key)
+            .expect("the squatter's row is listed");
+        assert_eq!(squatted.successor_to, None);
     }
 
     #[test]
