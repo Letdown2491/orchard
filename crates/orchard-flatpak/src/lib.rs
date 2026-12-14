@@ -96,17 +96,24 @@ pub fn disable_oci_remote() -> Command {
     cmd
 }
 
-/// Whether the Orchard remote is registered in the user installation.
-/// The client's startup registration runs off-thread; an install that
-/// arrives before it has landed asks for it synchronously (idempotent
-/// with `--if-not-exists`), so the remote-path install never races it.
-pub fn oci_remote_registered() -> bool {
+/// Make the user installation's `orchard` remote this session's (added,
+/// pointed at `index_url` and enabled), then confirm it: true only when
+/// flatpak lists it, enabled, at exactly that URL. An install from the
+/// remote refuses to start on false, since the same name could
+/// otherwise lead anywhere.
+pub fn prepare_oci_remote(index_url: &str) -> bool {
+    let _ = ensure_oci_remote(index_url).output();
+    let _ = point_oci_remote(index_url).output();
     list_remotes()
         .output()
         .map(|out| {
             parse_remotes(&String::from_utf8_lossy(&out.stdout))
                 .iter()
-                .any(|remote| remote.name == REMOTE_NAME)
+                .any(|remote| {
+                    remote.name == REMOTE_NAME
+                        && remote.url == index_url
+                        && remote.options.split(',').any(|option| option == "user")
+                })
         })
         .unwrap_or(false)
 }
@@ -182,9 +189,14 @@ impl Scope {
 pub const IMAGE_INSTALL_SINCE: (u32, u32) = (1, 17);
 
 /// The host flatpak's version, or None when it can't be asked or read.
+/// Asked once a session: it is a process spawn, and an upgrade under a
+/// running app is rare enough to wait for the next launch.
 pub fn host_version() -> Option<(u32, u32)> {
-    let out = flatpak_command().arg("--version").output().ok()?;
-    parse_version(&String::from_utf8_lossy(&out.stdout))
+    static VERSION: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *VERSION.get_or_init(|| {
+        let out = flatpak_command().arg("--version").output().ok()?;
+        parse_version(&String::from_utf8_lossy(&out.stdout))
+    })
 }
 
 /// Major and minor from `Flatpak 1.16.6`.

@@ -140,8 +140,52 @@ impl Job {
 struct ChainedInstall {
     cmd: std::process::Command,
     verify: Option<(orchard_flatpak::Scope, String)>,
+    /// A ref and the digest just verified: a step that installs from
+    /// the `orchard` remote, which serves by ref, runs only while the
+    /// index still offers that very image. A runtime deploy can take
+    /// minutes, long enough for a new release to arrive.
+    offer: Option<(String, String)>,
     then: Option<Box<ChainedInstall>>,
     label: &'static str,
+}
+
+/// Why an install from the `orchard` remote can't go ahead.
+#[derive(Debug, PartialEq)]
+enum OfferProblem {
+    /// The local service or the remote isn't this session's.
+    NoRemote,
+    /// The index doesn't offer the verified image (or didn't answer).
+    NotOffered,
+}
+
+impl OfferProblem {
+    fn message(&self, name: &str) -> String {
+        match self {
+            OfferProblem::NoRemote => format!(
+                "{name} installs through Orchard's local service, which isn't available right now. Nothing was changed. Restarting Orchard should bring it back."
+            ),
+            OfferProblem::NotOffered => format!(
+                "Orchard's index doesn't offer the build of {name} that was just verified, so it wasn't installed. Nothing was changed. A new release may have just arrived: try again in a moment."
+            ),
+        }
+    }
+}
+
+/// The remote path's checks, run off the UI thread: the `orchard`
+/// remote is this session's, and its index offers `digest` for
+/// `flatpak_ref`.
+fn check_offer(flatpak_ref: &str, digest: &str) -> Result<(), OfferProblem> {
+    let index_url = crate::indexd_url("/index/static").ok_or(OfferProblem::NoRemote)?;
+    if !orchard_flatpak::prepare_oci_remote(&format!("oci+http://{}", crate::indexd_addr())) {
+        return Err(OfferProblem::NoRemote);
+    }
+    let offered = http_agent()
+        .get(&index_url)
+        .call()
+        .ok()
+        .and_then(|response| response.into_json().ok())
+        .is_some_and(|index| orchard_indexd::index_offers(&index, flatpak_ref, digest));
+    offered.then_some(()).ok_or(OfferProblem::NotOffered)
 }
 
 /// Bring the record of whose build is deployed (`installed_from`) in
@@ -2691,31 +2735,27 @@ impl StoreRoot {
             };
 
             // The remote serves by ref, not by digest: it must offer the
-            // very image just verified, or nothing happens. An app that
-            // came from another remote is switched over with a reinstall.
+            // very image just verified, from this session's own index,
+            // or nothing happens. An app that came from another remote
+            // is switched over with a reinstall.
+            let remote_install = remote_install || old_flatpak;
             let mut switch_origin = replace && remote_install;
-            if old_flatpak && let Ok(report) = &report {
+            if remote_install && let Ok(report) = &report {
                 let ref_ = report.flatpak_ref.clone().unwrap_or_default();
                 let digest = report.digest.clone();
-                let (offered, origin) = cx
+                let (checked, origin) = cx
                     .background_executor()
                     .spawn(async move {
-                        let offered = crate::indexd_url("/index/static")
-                            .and_then(|url| http_agent().get(&url).call().ok())
-                            .and_then(|response| response.into_json().ok())
-                            .is_some_and(|index| orchard_indexd::index_offers(&index, &ref_, &digest));
+                        let checked = check_offer(&ref_, &digest);
                         let origin =
                             orchard_flatpak::installed_origin(orchard_flatpak::Scope::User, &ref_);
-                        (offered, origin)
+                        (checked, origin)
                     })
                     .await;
-                if !offered {
+                if let Err(problem) = checked {
                     let _ = this.update(cx, |this, cx| {
                         this.jobs.remove(&app.app_id);
-                        this.fail(format!(
-                            "This version of {} can't be installed with your Flatpak, which is older than 1.17. Updating Flatpak fixes it. Nothing was changed.",
-                            app.name
-                        ));
+                        this.fail(problem.message(&app.name));
                         cx.notify();
                     });
                     return;
@@ -2723,7 +2763,6 @@ impl StoreRoot {
                 switch_origin = switch_origin
                     || origin.is_some_and(|origin| origin != orchard_flatpak::REMOTE_NAME);
             }
-            let remote_install = remote_install || old_flatpak;
 
             // The runtime pre-flight. Flatpak's oci: path does not
             // resolve runtimes from remotes the way a classic install
@@ -2980,14 +3019,6 @@ impl StoreRoot {
                         // uninstall-then-install chain
                         let is_bundle =
                             app.oci_assets.is_none() && matches!(download_source, oci::Location::Https { .. });
-                        // the startup registration runs off-thread; an
-                        // install that beat it registers synchronously
-                        // (idempotent), so the remote path never races
-                        // its own remote
-                        if remote_install && !orchard_flatpak::oci_remote_registered() {
-                            let url = format!("oci+http://{}", crate::indexd_addr());
-                            let _ = orchard_flatpak::ensure_oci_remote(&url).status();
-                        }
                         let app_cmd = |no_deps: bool| {
                             if is_bundle {
                                 orchard_flatpak::install_bundle(
@@ -3051,6 +3082,9 @@ impl StoreRoot {
                         let install_step = |no_deps: bool| ChainedInstall {
                             cmd: app_step(no_deps),
                             verify: None,
+                            offer: (remote_install && !is_bundle).then(|| {
+                                (flatpak_ref.clone().unwrap_or_default(), digest.clone())
+                            }),
                             then: None,
                             label: install_label,
                         };
@@ -3089,7 +3123,7 @@ impl StoreRoot {
                                 // the step after the runtime, so the
                                 // chain checks the deploy stuck before
                                 // it builds on it.
-                                let next = if updating && !is_bundle && !remote_install {
+                                let next = if updating && (!is_bundle || replace) && !remote_install {
                                     ChainedInstall {
                                         cmd: orchard_flatpak::uninstall(
                                             orchard_flatpak::Scope::User,
@@ -3097,6 +3131,7 @@ impl StoreRoot {
                                             app.branch.as_deref(),
                                         ),
                                         verify,
+                                        offer: None,
                                         then: Some(Box::new(install_step(no_deps))),
                                         label: install_label,
                                     }
@@ -3418,40 +3453,48 @@ impl StoreRoot {
             let mut chain = None;
             let mut chain_failed = None;
             if status.as_ref().is_ok_and(|s| s.success())
-                && let Some(next) = then {
-                    let ChainedInstall { cmd, verify, then, label } = next;
-                    match verify {
-                        None => {
-                            chain = Some(ChainedInstall {
-                                cmd,
-                                verify: None,
-                                then,
-                                label,
-                            })
+                && let Some(next) = then
+            {
+                let ChainedInstall {
+                    cmd,
+                    verify,
+                    offer,
+                    then,
+                    label,
+                } = next;
+                let checked = cx
+                    .background_executor()
+                    .spawn(async move {
+                        if let Some((scope, runtime_ref)) = verify
+                            && !orchard_flatpak::info_ref(scope, &runtime_ref)
+                                .status()
+                                .is_ok_and(|s| s.success())
+                        {
+                            return Err(format!(
+                                "the runtime deploy did not stick: {runtime_ref} is not deployed, so the install cannot continue"
+                            ));
                         }
-                        Some((scope, runtime_ref)) => {
-                            let marker = runtime_ref.clone();
-                            let stuck = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    orchard_flatpak::info_ref(scope, &marker)
-                                        .status()
-                                        .is_ok_and(|s| s.success())
-                                })
-                                .await;
-                            if stuck {
-                                chain = Some(ChainedInstall {
-                                    cmd,
-                                    verify: None,
-                                    then,
-                                    label,
-                                });
-                            } else {
-                                chain_failed = Some(runtime_ref);
-                            }
+                        if let Some((flatpak_ref, digest)) = &offer {
+                            let name = flatpak_ref.split('/').nth(1).unwrap_or(flatpak_ref);
+                            check_offer(flatpak_ref, digest)
+                                .map_err(|problem| problem.message(name))?;
                         }
+                        Ok(())
+                    })
+                    .await;
+                match checked {
+                    Ok(()) => {
+                        chain = Some(ChainedInstall {
+                            cmd,
+                            verify: None,
+                            offer: None,
+                            then,
+                            label,
+                        })
                     }
+                    Err(message) => chain_failed = Some(message),
                 }
+            }
             let _ = this.update(cx, |this, cx| {
                 // flatpak didn't answer: judge by what we knew
                 let known = fresh.is_some();
@@ -3525,13 +3568,13 @@ impl StoreRoot {
                             // the chained follow-up: the runtime's
                             // deploy hands the job to the app install
                             // it was making way for
-                            if let Some(failed_ref) = chain_failed {
-                                this.fail(format!(
-                                    "the runtime deploy did not stick: {failed_ref} is not deployed, so the install cannot continue"
-                                ));
+                            if let Some(message) = chain_failed {
+                                this.fail(message);
                             }
                             if let Some(next) = chain.take() {
-                                let ChainedInstall { cmd, verify: _, then, label } = next;
+                                let ChainedInstall {
+                                    cmd, then, label, ..
+                                } = next;
                                 let state = match label {
                                     "Update" | "Runtime update" => JobState::Updating,
                                     _ => JobState::Installing,

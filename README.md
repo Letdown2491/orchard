@@ -126,29 +126,17 @@ real publish. The local dry run must override both:
 
 ## The catalog as a flatpak remote
 
-Orchard's catalog is a real flatpak remote, with or without the GUI. The
-client registers it itself: while an Orchard session runs, the in-process
-indexd serves the catalog at `oci+http://127.0.0.1:7780` and the remote
-`orchard` appears in `flatpak remotes`, so `flatpak search`, `flatpak
-install orchard/<app-id>`, `flatpak update`, GNOME Software, and Discover
-all see Orchard apps (user installation; GNOME Software may show apps as
-available until it queries user installs).
+Orchard's catalog is a real flatpak remote, with or without the GUI. The client registers it itself: while an Orchard session runs, the in-process indexd serves the catalog at `oci+http://127.0.0.1:7780` and the remote `orchard` appears in `flatpak remotes`, so `flatpak search`, `flatpak install orchard/<app-id>`, `flatpak update`, GNOME Software, and Discover all see Orchard apps (user installation; GNOME Software may show apps as available until it queries user installs). When Orchard quits, it disables the remote, because nothing it trusts answers on that port until the next session. The name `orchard` belongs to the client: it points that remote back at its own port at every start.
 
 Hosted (no GUI): run `orchard-indexd` anywhere and point flatpak at it.
 
     orchard-indexd --listen 127.0.0.1:7780 --relays wss://relay.orchard.rocks
     # hosted: --public-url https://index.example.com, TLS at your reverse proxy
-    flatpak remote-add --if-not-exists --user orchard \
-      --title=Orchard --homepage=https://orchard.rocks \
+    flatpak remote-add --if-not-exists --user orchard-hosted \
+      --title="Orchard (hosted)" --homepage=https://orchard.rocks \
       oci+https://index.example.com
 
-Rules the docs keep honest: orchard serves apps, Flathub serves runtimes
-(a consumer needs Flathub enabled); the summary covers OCI images, so
-Zapstore-shaped `.flatpak` bundles stay a client-only channel; and
-uninstalling Orchard leaves the `orchard` remote behind (flatpak has no
-post-uninstall hook). Remove it with `flatpak remote-delete orchard`; a
-dead loopback remote fails fast rather than hanging. Hosted deployments
-use the systemd unit in `packaging/systemd/orchard-indexd.service`.
+Rules the docs keep honest: orchard serves apps, Flathub serves runtimes (a consumer needs Flathub enabled); the summary covers OCI images, so Zapstore-shaped `.flatpak` bundles stay a client-only channel; and uninstalling Orchard leaves the disabled `orchard` remote behind (flatpak has no post-uninstall hook). Remove it with `flatpak remote-delete orchard`. Hosted deployments use the systemd unit in `packaging/systemd/orchard-indexd.service`.
 
 ## Layout
 
