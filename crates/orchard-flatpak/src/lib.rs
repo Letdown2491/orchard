@@ -135,7 +135,24 @@ impl Scope {
     }
 }
 
-/// Install an OCI image directly, no remote involved (flatpak >= 1.17).
+/// The first flatpak that installs from an image location. An older one
+/// reads `oci:/path` as a ref name and reports no such ref.
+pub const IMAGE_INSTALL_SINCE: (u32, u32) = (1, 17);
+
+/// The host flatpak's version, or None when it can't be asked or read.
+pub fn host_version() -> Option<(u32, u32)> {
+    let out = flatpak_command().arg("--version").output().ok()?;
+    parse_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Major and minor from `Flatpak 1.16.6`.
+pub fn parse_version(output: &str) -> Option<(u32, u32)> {
+    let mut parts = output.split_whitespace().nth(1)?.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// Install an OCI image directly, no remote involved (flatpak >= 1.17,
+/// see [`IMAGE_INSTALL_SINCE`]).
 ///
 /// `location` is an image location as understood by `flatpak install`:
 /// `oci:<dir>`, `oci-archive:<file>`, or `docker://<registry>/<repo>:<tag>`.
@@ -832,6 +849,21 @@ mod tests {
         let args = arg_strings(&cmd);
         let tail: Vec<String> = args.iter().skip(args.len() - 4).cloned().collect();
         assert_eq!(tail, ["update", "--user", "--appstream", "flatpark"]);
+    }
+
+    #[test]
+    fn versions_compare_against_the_image_install_floor() {
+        for (output, supported) in [
+            ("Flatpak 1.16.6\n", false),
+            ("Flatpak 1.17.0\n", true),
+            ("Flatpak 1.18.6\n", true),
+            ("Flatpak 2.0\n", true),
+        ] {
+            let version = parse_version(output).unwrap();
+            assert_eq!(version >= IMAGE_INSTALL_SINCE, supported, "{output}");
+        }
+        assert_eq!(parse_version(""), None);
+        assert_eq!(parse_version("flatpak: command not found"), None);
     }
 
     #[test]

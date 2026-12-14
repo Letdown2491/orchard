@@ -2580,6 +2580,31 @@ impl StoreRoot {
             let pinned = app.pinned_digest.clone();
             let mut app = app;
             let assets = app.oci_assets.clone();
+            // An image layout needs flatpak 1.17. Ask before anything is
+            // downloaded, and above all before an update uninstalls the
+            // version that works. An unreadable version is let through:
+            // flatpak gives its own answer.
+            let image_install = !remote_install
+                && (assets.is_some() || matches!(location, oci::Location::OciDir(_)));
+            if image_install {
+                let version = cx
+                    .background_executor()
+                    .spawn(async { orchard_flatpak::host_version() })
+                    .await;
+                if let Some((major, minor)) =
+                    version.filter(|version| *version < orchard_flatpak::IMAGE_INSTALL_SINCE)
+                {
+                    let _ = this.update(cx, |this, cx| {
+                        this.jobs.remove(&app.app_id);
+                        this.fail(format!(
+                            "{} needs Flatpak 1.17 or newer, and this system has {major}.{minor}. Nothing was changed.",
+                            app.name
+                        ));
+                        cx.notify();
+                    });
+                    return;
+                }
+            }
             let report = if remote_install {
                 // No fetch, no client-side digest pass: the pin rides
                 // the verified event, the metadata rides the row, and

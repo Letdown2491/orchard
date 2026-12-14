@@ -61,7 +61,7 @@ guide.
 
 ## Install
 
-Any Linux desktop with flatpak; the client itself is a native flatpak
+Any Linux desktop with flatpak 1.17 or newer (check with `flatpak --version`; Ubuntu 26.04 ships 1.16, and the Flatpak team's `ppa:flatpak/stable` has a newer one); the client itself is a native flatpak
 app (x86_64, aarch64), installed per-user. The release is two commands
 away, pinned to the exact bytes it signed:
 
