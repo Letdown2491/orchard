@@ -897,8 +897,14 @@ fn parse_registry_location(location: &str) -> Option<(String, String)> {
 /// GET /index/static: the live catalog as flatpak's OCI index, one
 /// image per (app, platform). Regenerated per request, so relay events
 /// appear without a restart; the ETag is the body's own digest.
+///
+/// `no-cache` makes flatpak ask again every time. Without it flatpak
+/// keeps its own copy for a while, and an update right after a release
+/// says "Nothing to do", or asks for a manifest the catalog has since
+/// replaced. The ETag keeps the repeat question cheap.
 async fn index_static(
     State(state): State<ServerState>,
+    headers: axum::http::HeaderMap,
     AxumQuery(query): AxumQuery<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
     let want_arch = query
@@ -984,11 +990,22 @@ async fn index_static(
     let json = serde_json::to_vec(&body).expect("serializing the OCI index");
     use sha2::Digest as _;
     let etag = format!("\"{:x}\"", sha2::Sha256::digest(&json));
+    let unchanged = headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .is_some_and(|seen| seen.as_bytes() == etag.as_bytes());
+    let caching = [
+        (axum::http::header::ETAG, etag),
+        (axum::http::header::CACHE_CONTROL, "no-cache".to_string()),
+    ];
+    if unchanged {
+        return (axum::http::StatusCode::NOT_MODIFIED, caching).into_response();
+    }
     (
-        [(axum::http::header::ETAG, etag)],
+        caching,
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         json,
     )
+        .into_response()
 }
 
 /// GET /v2/: the distribution API ping some clients make first.
@@ -1911,6 +1928,18 @@ mod tests {
         );
         // Registry resolves relative to the index URI: absolute when set
         assert_eq!(body["Registry"], "https://index.example.com");
+
+        // flatpak must ask again every time, and an unchanged catalog
+        // answers without a body
+        let url = format!("http://{addr}/index/static");
+        let first = agent.get(&url).call().unwrap();
+        assert_eq!(first.header("cache-control"), Some("no-cache"));
+        let etag = first.header("etag").unwrap().to_string();
+        let again = agent.get(&url).set("If-None-Match", &etag).call().unwrap();
+        assert_eq!(again.status(), 304);
+        assert_eq!(again.header("cache-control"), Some("no-cache"));
+        let stale = agent.get(&url).set("If-None-Match", "\"old\"").call();
+        assert_eq!(stale.unwrap().status(), 200);
 
         server.abort();
     }
