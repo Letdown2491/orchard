@@ -125,6 +125,17 @@ struct Listing {
     homepage: Option<String>,
 }
 
+/// How far ahead of this clock an event may be dated: room for a
+/// signer's clock running fast, and no more.
+pub const MAX_FUTURE_SKEW: u64 = 15 * 60;
+
+/// Seconds since the Unix epoch.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 /// A publisher migration (kind 30066, Orchard-draft): signed by the
 /// OLD publisher key, `d` the app id, optional `p` the successor key.
 /// Replaceable per (app id, old key): the newest statement from a key
@@ -429,6 +440,12 @@ impl Feed {
         // nothing new, and relays re-deliver the since-overlap window
         // on every reconnect
         if self.seen.contains(&event.id) {
+            return Ok(false);
+        }
+        // An event dated ahead of now would stay the newest forever and
+        // drag every reconnect's `since` past all later events. Not
+        // marked seen: once its time comes, a relay may offer it again.
+        if event.created_at.as_secs() > now_secs().saturating_add(MAX_FUTURE_SKEW) {
             return Ok(false);
         }
         // NIP-01 integrity: the id is the event's canonical hash and the
@@ -1800,6 +1817,28 @@ mod tests {
             catalog.apps[0].publisher.pubkey,
             a.get_public_key().unwrap().to_string()
         );
+    }
+
+    /// A far-future event would pin every reconnect's `since` past all
+    /// real events.
+    #[test]
+    fn events_dated_in_the_future_are_left_out() {
+        let keys = demo_keys();
+        let at = |ahead: u64| {
+            EventBuilder::new(Kind::Custom(KIND_APP as u16), "")
+                .custom_created_at(Timestamp::from(now_secs() + ahead))
+                .tags([
+                    Tag::custom("d", ["com.example.Hello"]),
+                    Tag::custom("f", ["linux-x86_64"]),
+                ])
+                .finalize(&keys)
+                .unwrap()
+        };
+        let mut feed = Feed::new();
+        assert!(!feed.absorb(at(MAX_FUTURE_SKEW + 60)).unwrap());
+        assert_eq!(feed.newest_catalog_created_at(), None);
+        // a fast clock within the allowance is fine
+        assert!(feed.absorb(at(60)).unwrap());
     }
 
     #[test]

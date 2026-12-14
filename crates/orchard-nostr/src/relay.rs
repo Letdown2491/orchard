@@ -145,11 +145,13 @@ fn subscriptions(feed: &Feed, backfilled: bool) -> Vec<String> {
     let mut structural = serde_json::json!({ "kinds": STRUCTURAL_KINDS });
     let mut reviews = serde_json::json!({ "kinds": REVIEW_KINDS });
     if backfilled {
+        // never past now, whatever the cache holds
+        let since = |newest: u64| newest.min(crate::now_secs()).saturating_sub(SINCE_OVERLAP);
         if let Some(newest) = feed.newest_catalog_created_at() {
-            structural["since"] = serde_json::json!(newest.saturating_sub(SINCE_OVERLAP));
+            structural["since"] = serde_json::json!(since(newest));
         }
         if let Some(newest) = feed.newest_review_created_at() {
-            reviews["since"] = serde_json::json!(newest.saturating_sub(SINCE_OVERLAP));
+            reviews["since"] = serde_json::json!(since(newest));
         }
     }
     let profiles = serde_json::json!({
