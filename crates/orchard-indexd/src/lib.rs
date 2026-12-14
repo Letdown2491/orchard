@@ -89,6 +89,12 @@ pub trait CatalogDocument: Send + Sync + 'static {
     /// The full catalog document to serve.
     fn document(&self) -> CatalogFile;
 
+    /// The document as a machine of another platform (`linux-aarch64`)
+    /// would see it. A static file has only the rows it was written with.
+    fn document_for(&self, _platform: &str) -> CatalogFile {
+        self.document()
+    }
+
     /// The reviews document to serve. Static files carry none.
     fn reviews(&self) -> orchard_core::ReviewsFile {
         orchard_core::ReviewsFile {
@@ -167,11 +173,15 @@ impl NostrCatalog {
 
 impl CatalogDocument for NostrCatalog {
     fn document(&self) -> CatalogFile {
+        self.document_for(&orchard_core::host_platform())
+    }
+
+    fn document_for(&self, platform: &str) -> CatalogFile {
         let mut apps = self
             .feed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .catalog()
+            .catalog_for(platform)
             .apps;
         for base_app in &self.base.apps {
             if !apps.iter().any(|app| app.app_id == base_app.app_id) {
@@ -894,6 +904,9 @@ fn parse_registry_location(location: &str) -> Option<(String, String)> {
     Some((host.to_string(), name))
 }
 
+/// The architectures a remote lists and proxies, whatever it runs on.
+const SERVED_ARCHES: [&str; 2] = ["x86_64", "aarch64"];
+
 /// GET /index/static: the live catalog as flatpak's OCI index, one
 /// image per (app, platform). Regenerated per request, so relay events
 /// appear without a restart; the ETag is the body's own digest.
@@ -910,32 +923,30 @@ async fn index_static(
     let want_arch = query
         .get("architecture")
         .and_then(|a| oci_arch_to_flatpak_arch(a).map(|s| s.to_string()));
-    let document = state.document.document();
 
-    // Group one image per (repository, platform). Rows whose location
-    // is not a registry reference have no flatpak-remote story (the
-    // client installs them directly); they simply do not appear here.
+    // Group one image per (repository, architecture), each from the
+    // catalog as that architecture sees it: its own ref and digest.
+    // Rows whose location is not a registry reference have no
+    // flatpak-remote story (the client installs them directly); they
+    // simply do not appear here.
     let mut images: std::collections::BTreeMap<String, Vec<FlatpakOciIndexImage>> =
         Default::default();
-    for app in &document.apps {
-        let digest = match &app.digest {
-            Some(digest) => digest.clone(),
-            None => continue,
-        };
-        let Some((_host, repository)) = parse_registry_location(&app.location) else {
+    for arch in SERVED_ARCHES {
+        if want_arch.as_deref().is_some_and(|want| want != arch) {
             continue;
-        };
-        for platform in &app.platforms {
-            // platform tags are `linux-<arch>`; the index/static query
-            // asks for a specific OCI arch when flatpak sends one
-            let Some(arch) = platform.strip_prefix("linux-") else {
+        }
+        for app in &state.document.document_for(&format!("linux-{arch}")).apps {
+            // a row with nothing built for this architecture has no
+            // digest, or (in a static file) another architecture's ref
+            let Some(digest) = &app.digest else {
                 continue;
             };
-            if let Some(want) = &want_arch
-                && arch != want
-            {
+            if app.flatpak_ref.split('/').nth(2) != Some(arch) {
                 continue;
             }
+            let Some((_host, repository)) = parse_registry_location(&app.location) else {
+                continue;
+            };
             // flatpak reads all per-image metadata from Labels, not
             // Annotations (ground truth: get_image_metadata only
             // consults img->labels): the ref makes the row installable,
@@ -1079,6 +1090,26 @@ fn relay_upstream_status(
     let _ = head_tx.send(Err(failure));
 }
 
+/// The publisher's URL for a proxied path: a row's manifest, or one of
+/// its blobs.
+fn upstream_url(document: &CatalogFile, needle: &str) -> Option<String> {
+    // hardening: only a publisher digest-pinned row is proxied, and
+    // only from a URL this process may fetch (https, or http on
+    // loopback for the dev registry): a hosted indexd (0.0.0.0,
+    // third-party publishers) must not become an intranet pivot
+    // for a publisher-nominated URL
+    document
+        .apps
+        .iter()
+        .filter(|app| app.digest.is_some())
+        .flat_map(|app| {
+            let blobs = app.oci_assets.iter().flatten().map(|asset| &asset.url);
+            std::iter::once(&app.location).chain(blobs)
+        })
+        .find(|url| url.ends_with(needle) && orchard_core::oci::fetchable_url(url))
+        .cloned()
+}
+
 /// GET /v2/{rest}: proxy the OCI distribution API against the URLs the
 /// verified catalog carries. Manifests resolve against a row's
 /// `location`, blobs against its `oci_assets` entries. Everything is
@@ -1092,35 +1123,12 @@ async fn v2_proxy(
     AxumPath(rest): AxumPath<String>,
 ) -> axum::response::Response {
     let needle = format!("/v2/{rest}");
-    let document = state.document.document();
-    let mut upstream: Option<String> = None;
-    'rows: for app in &document.apps {
-        // hardening: only a publisher digest-pinned row is proxied, and
-        // only from a URL this process may fetch (https, or http on
-        // loopback for the dev registry): a hosted indexd (0.0.0.0,
-        // third-party publishers) must not become an intranet pivot
-        // for a publisher-nominated URL
-        if app.digest.is_none() {
-            continue;
-        }
-        if app.location.ends_with(&needle) {
-            if orchard_core::oci::fetchable_url(&app.location) {
-                upstream = Some(app.location.clone());
-            }
-            continue;
-        }
-        let Some(assets) = &app.oci_assets else {
-            continue;
-        };
-        for asset in assets {
-            if asset.url.ends_with(&needle) {
-                if orchard_core::oci::fetchable_url(&asset.url) {
-                    upstream = Some(asset.url.clone());
-                }
-                break 'rows;
-            }
-        }
-    }
+    let upstream = SERVED_ARCHES.iter().find_map(|arch| {
+        upstream_url(
+            &state.document.document_for(&format!("linux-{arch}")),
+            &needle,
+        )
+    });
     let Some(url) = upstream else {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     };
@@ -1910,6 +1918,81 @@ mod tests {
         let (local, server) = serve_with(Some("http://127.0.0.1:7780")).await;
         assert_eq!(tokio::task::block_in_place(|| status(local, false)), 403);
         assert_eq!(tokio::task::block_in_place(|| status(local, true)), 200);
+        server.abort();
+    }
+
+    /// A document that differs per architecture, as the feed's does.
+    struct TwoArches;
+
+    impl CatalogDocument for TwoArches {
+        fn document(&self) -> CatalogFile {
+            self.document_for("linux-x86_64")
+        }
+
+        fn document_for(&self, platform: &str) -> CatalogFile {
+            let arch = platform.strip_prefix("linux-").unwrap();
+            let mut catalog = sample_catalog();
+            let app = &mut catalog.apps[0];
+            app.platforms = vec!["linux-x86_64".into(), "linux-aarch64".into()];
+            app.flatpak_ref = format!("app/com.orchard.Hello/{arch}/stable");
+            app.digest = Some(format!("sha256:{arch}"));
+            app.location = format!("https://registry.example/v2/hello/manifests/sha256:{arch}");
+            catalog
+        }
+    }
+
+    /// Issue #47: every architecture gets its own ref and digest, once,
+    /// whatever machine the index runs on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_architecture_is_offered_its_own_image() {
+        let router = router(ServerState {
+            document: Arc::new(TwoArches),
+            relays_reset: None,
+            relays_health: None,
+            public_url: None,
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let offers = |query: &str| -> Vec<(String, String)> {
+            let body: serde_json::Value = ureq::get(&format!("http://{addr}/index/static{query}"))
+                .call()
+                .unwrap()
+                .into_json()
+                .unwrap();
+            body["Results"][0]["Images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|image| {
+                    (
+                        image["Labels"]["org.flatpak.ref"].as_str().unwrap().into(),
+                        image["Digest"].as_str().unwrap().into(),
+                    )
+                })
+                .collect()
+        };
+        let arm = (
+            "app/com.orchard.Hello/aarch64/stable".to_string(),
+            "sha256:aarch64".to_string(),
+        );
+        let x86 = (
+            "app/com.orchard.Hello/x86_64/stable".to_string(),
+            "sha256:x86_64".to_string(),
+        );
+        assert_eq!(offers("?architecture=arm64"), std::slice::from_ref(&arm));
+        assert_eq!(offers("?architecture=amd64"), std::slice::from_ref(&x86));
+        assert_eq!(offers(""), [arm, x86]);
+
+        // the proxy finds both architectures' files
+        for arch in SERVED_ARCHES {
+            let path = format!("/v2/hello/manifests/sha256:{arch}");
+            let document = TwoArches.document_for(&format!("linux-{arch}"));
+            assert!(upstream_url(&document, &path).is_some());
+        }
+        assert!(upstream_url(&TwoArches.document(), "/v2/hello/manifests/sha256:other").is_none());
         server.abort();
     }
 

@@ -5,6 +5,7 @@
 - **Orchard runs on GPUI 0.3.0 (issue #41).** The interface toolkit moves forward a year, with a new renderer that draws on your graphics card. The flatpak now asks for GPU access (`devices=dri`), so the update lists one new permission.
 - **Apps install on flatpak older than 1.17 (issue #43).** Those versions, such as Ubuntu 26.04's 1.16, can't install from an image file, so Orchard now installs through its own built-in remote there. It first checks that the remote offers exactly the version the publisher signed, and changes nothing if it doesn't.
 - **Fixed: `flatpak update` could miss a new release for a while.** The remote didn't tell flatpak to check for changes, so it kept using an old copy of the app list and said "Nothing to do". This affects the built-in remote and apps.orchard.rocks.
+- **Fixed: apps.orchard.rocks offered ARM computers the Intel version of every app (issue #47).** Each architecture is now listed with its own builds, so `flatpak install` from the hosted remote can work on aarch64.
 
 ## v0.5.6 (2026-12-13)
 
