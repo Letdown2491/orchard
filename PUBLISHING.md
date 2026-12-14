@@ -393,6 +393,11 @@ on:
   push:
     tags: ["v*"]
 
+# GitHub refuses the run at startup without these
+permissions:
+  contents: write
+  packages: write
+
 jobs:
   publish:
     uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.6

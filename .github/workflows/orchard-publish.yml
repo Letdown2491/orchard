@@ -12,6 +12,10 @@
 #
 # Caller shape (see PUBLISHING.md):
 #
+#   permissions:
+#     contents: write
+#     packages: write
+#
 #   jobs:
 #     publish:
 #       uses: Letdown2491/orchard/.github/workflows/orchard-publish.yml@v0.5.6
