@@ -701,19 +701,46 @@ pub fn parse_remote_info(output: &str) -> (Option<String>, Option<String>) {
     (download, installed)
 }
 
-/// The sandbox metadata ini of an installed app, read straight from the
-/// deploy (`app/<id>/current/active/metadata`). System install first,
-/// then user. This is what powers the permissions view for apps that
-/// came from a remote rather than an Orchard catalog.
-pub fn installed_metadata(app_id: &str) -> Option<String> {
-    let mut roots = vec![std::path::PathBuf::from("/var/lib/flatpak/app")];
-    if let Some(home) = std::env::var_os("HOME") {
-        roots.push(std::path::PathBuf::from(home).join(".local/share/flatpak/app"));
-    }
-    roots
-        .iter()
-        .map(|root| root.join(app_id).join("current/active/metadata"))
-        .find_map(|path| std::fs::read_to_string(path).ok())
+/// The sandbox metadata ini of one installed deployment: read straight
+/// from the deploy when this process can see it, else asked of flatpak
+/// (`flatpak info --show-metadata`). Inside Orchard's own sandbox the
+/// user installation is hidden even with `filesystems=home`, so a user
+/// install's metadata only comes the second way. This is what powers
+/// the permissions view for an installed app whose offered build's
+/// permissions aren't known.
+pub fn installed_metadata(scope: Scope, app_id: &str, branch: Option<&str>) -> Option<String> {
+    let root = match scope {
+        Scope::System => Some(std::path::PathBuf::from("/var/lib/flatpak/app")),
+        Scope::User => std::env::var_os("HOME")
+            .map(|home| std::path::PathBuf::from(home).join(".local/share/flatpak/app")),
+    };
+    // <root>/<id>/current/active/metadata, or for one branch
+    // <root>/<id>/<arch>/<branch>/active/metadata
+    let on_disk = root.and_then(|root| {
+        let app = root.join(app_id);
+        let path = match branch {
+            Some(branch) => std::fs::read_dir(&app)
+                .ok()?
+                .flatten()
+                .map(|arch| arch.path().join(branch).join("active/metadata"))
+                .find(|path| path.is_file())?,
+            None => app.join("current/active/metadata"),
+        };
+        std::fs::read_to_string(path).ok()
+    });
+    on_disk.or_else(|| {
+        let target = match branch {
+            Some(branch) => format!("{app_id}//{branch}"),
+            None => app_id.to_string(),
+        };
+        let mut cmd = flatpak_command();
+        cmd.args(["info", "--show-metadata", scope.flag(), &target]);
+        cmd.output_within(QUERY_TIMEOUT)
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .filter(|text| !text.is_empty())
+    })
 }
 
 #[cfg(test)]

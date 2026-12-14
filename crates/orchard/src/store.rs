@@ -10416,7 +10416,13 @@ fn list_installed() -> Option<HashMap<String, Vec<InstalledInfo>>> {
     for (app_id, deployments) in map.iter_mut() {
         for info in deployments.iter_mut() {
             info.size = installed_size(app_id, info.user_scope);
-            info.metadata = orchard_flatpak::installed_metadata(app_id);
+            let scope = if info.user_scope {
+                orchard_flatpak::Scope::User
+            } else {
+                orchard_flatpak::Scope::System
+            };
+            info.metadata =
+                orchard_flatpak::installed_metadata(scope, app_id, info.branch.as_deref());
         }
     }
     Some(map)
