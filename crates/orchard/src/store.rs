@@ -143,6 +143,35 @@ struct ChainedInstall {
     label: &'static str,
 }
 
+/// Bring the record of whose build is deployed (`installed_from`) in
+/// line with a job that ended. `finished` says the job's last step did
+/// its work: a failed or cancelled one leaves the record alone, so a
+/// new key is still announced the next time. `publisher` is the key
+/// whose build the job deployed, None for a reviewed channel's.
+/// Returns whether the record changed.
+fn settle_installed_from(
+    record: &mut std::collections::BTreeMap<String, String>,
+    app_id: &str,
+    label: &str,
+    finished: bool,
+    still_installed: bool,
+    publisher: Option<String>,
+) -> bool {
+    if !finished {
+        return false;
+    }
+    match (label, publisher) {
+        ("Install" | "Update", Some(key)) => {
+            record.insert(app_id.to_string(), key.clone()) != Some(key)
+        }
+        // a reviewed build took the place of a publisher's
+        ("Install", None) => record.remove(app_id).is_some(),
+        // another branch may still be deployed
+        ("Remove", _) if !still_installed => record.remove(app_id).is_some(),
+        _ => false,
+    }
+}
+
 /// A parsed AppStream file's modification time and length, keyed by
 /// path: the periodic re-read skips files whose stamp is unchanged.
 type ReviewedStamps = HashMap<String, (std::time::SystemTime, u64)>;
@@ -259,6 +288,9 @@ pub struct StoreRoot {
     /// app id -> deployments, one per branch: parallel channel
     /// deploys are first-class, each its own row fact here.
     installed: HashMap<String, Vec<InstalledInfo>>,
+    /// The key whose build a running publisher job deploys, per app id:
+    /// recorded as `installed_from` once the job has done its work.
+    deploying_from: HashMap<String, String>,
     search: String,
     filter: Filter,
     selected: Option<String>,
@@ -492,6 +524,7 @@ impl StoreRoot {
             focus_handle: cx.focus_handle(),
             apps: Vec::new(),
             installed: HashMap::new(),
+            deploying_from: HashMap::new(),
             error_modal: false,
             branch_menu: None,
             search: String::new(),
@@ -3005,12 +3038,11 @@ impl StoreRoot {
                             .unwrap_or_else(|| Job::new(install_state));
                         this.jobs
                             .insert(app.app_id.clone(), Job { state: install_state, ..next });
-                        // the deployment's key baseline: updates are
-                        // compared against this from now on
-                        this.record_installed_from(
-                            &app.app_id,
-                            app.publisher.as_deref(),
-                        );
+                        // whose build this job deploys, for the record
+                        // written when it succeeds
+                        if let Some(key) = &app.publisher {
+                            this.deploying_from.insert(app.app_id.clone(), key.clone());
+                        }
                         let install_label: &'static str =
                             if updating { "Update" } else { "Install" };
                         // the remote path's in-place update: flatpak
@@ -3148,22 +3180,6 @@ impl StoreRoot {
         .detach();
     }
 
-    /// Record the publisher key whose artifact is deployed for an
-    /// installed app (None clears the record, at uninstall).
-    fn record_installed_from(&mut self, app_id: &str, publisher: Option<&str>) {
-        match publisher {
-            Some(key) => {
-                self.continuity
-                    .installed_from
-                    .insert(app_id.to_string(), key.to_string());
-            }
-            None => {
-                self.continuity.installed_from.remove(app_id);
-            }
-        }
-        save_continuity(&self.continuity);
-    }
-
     /// The publisher key whose artifact is deployed for an installed
     /// app, recorded at install time: the update path compares the
     /// row's key against it to warn about updates from a new key.
@@ -3179,7 +3195,6 @@ impl StoreRoot {
         if self.jobs.contains_key(app_id) || self.refuse_if_busy() {
             return;
         }
-        self.record_installed_from(app_id, None);
         // remove from the scope the deploy landed in, at its branch:
         // publisher-channel apps are user installs, reviewed (Flathub)
         // apps system installs
@@ -3331,6 +3346,7 @@ impl StoreRoot {
                     let _ = this.update(cx, |this, cx| {
                         this.fail(format!("{label}: {err}"));
                         this.jobs.remove(&app_id);
+                        this.deploying_from.remove(&app_id);
                         this.refresh_installed(cx);
                         cx.notify();
                     });
@@ -3459,6 +3475,48 @@ impl StoreRoot {
                     .get(&app_id)
                     .is_some_and(|job| job.cancel_requested);
                 this.jobs.remove(&app_id);
+                let succeeded = status.as_ref().is_ok_and(|s| s.success());
+                // flatpak's cleanup can error after the job's work is
+                // already done (observed: "Uninstalling: directory not
+                // empty" on a deployment already gone), so the fresh
+                // list decides whether the job did its work
+                let done_anyway = matches!(&status, Ok(s) if !s.success()) && match label.as_str() {
+                    "Remove" => !installed.contains_key(&app_id),
+                    "Update" => this
+                        .apps
+                        .iter()
+                        .find(|a| a.app_id == app_id)
+                        .is_some_and(|app| {
+                            installed
+                                .get(&app_id)
+                                .and_then(|deployments| deployments.first())
+                                .is_some_and(|info| {
+                                    !update_available(app, info)
+                                })
+                        }),
+                    _ => false,
+                };
+                // a step that hands over to the next has settled nothing;
+                // a cancel that lost the race to the last step changed
+                // nothing, and that step's build is the one deployed
+                if cancelled || !succeeded || chain.is_none() {
+                    let publisher = this.deploying_from.remove(&app_id);
+                    // an update flatpak reported as failed never counts
+                    // here: with two publishers of one id, "nothing
+                    // newer" may be the other one's answer
+                    let finished = (succeeded && chain.is_none() && chain_failed.is_none())
+                        || (done_anyway && label == "Remove");
+                    if settle_installed_from(
+                        &mut this.continuity.installed_from,
+                        &app_id,
+                        &label,
+                        finished,
+                        installed.contains_key(&app_id),
+                        publisher,
+                    ) {
+                        save_continuity(&this.continuity);
+                    }
+                }
                 if cancelled && removed {
                     this.fail(format!("Update cancelled partway. {REMOVED}"));
                 } else if cancelled {
@@ -3512,28 +3570,7 @@ impl StoreRoot {
                             }
                         }
                         Ok(false) => {
-                            // flatpak's cleanup can error after the
-                            // job's work is already done (observed:
-                            // "Uninstalling: directory not empty" on a
-                            // deployment already gone), so the fresh
-                            // list decides whether the job did its work
-                            let done = match label.as_str() {
-                                "Remove" => !installed.contains_key(&app_id),
-                                "Update" => this
-                                    .apps
-                                    .iter()
-                                    .find(|a| a.app_id == app_id)
-                                    .is_some_and(|app| {
-                                        installed
-                                            .get(&app_id)
-                                            .and_then(|deployments| deployments.first())
-                                            .is_some_and(|info| {
-                                                !update_available(app, info)
-                                            })
-                                    }),
-                                _ => false,
-                            };
-                            if done {
+                            if done_anyway {
                                 this.note(format!(
                                     "{label}d, though flatpak reported a cleanup warning."
                                 ));
@@ -10430,6 +10467,113 @@ fn update_available(app: &StoreApp, installed: &InstalledInfo) -> bool {
 mod tests {
     use super::*;
     use orchard_core::{CatalogApp, Publisher};
+
+    /// Issue #40: the record follows what was deployed, not what was
+    /// attempted.
+    #[test]
+    fn the_publisher_record_moves_only_when_a_job_did_its_work() {
+        let pinned = || std::collections::BTreeMap::from([("app".to_string(), "old".to_string())]);
+        let new = || Some("new".to_string());
+
+        // a failed or cancelled update from a new key keeps the old one
+        let mut record = pinned();
+        assert!(!settle_installed_from(
+            &mut record,
+            "app",
+            "Update",
+            false,
+            true,
+            new()
+        ));
+        assert_eq!(record, pinned());
+        // even when it took the app down on the way
+        assert!(!settle_installed_from(
+            &mut record,
+            "app",
+            "Update",
+            false,
+            false,
+            new()
+        ));
+        assert_eq!(record, pinned());
+        // a cancelled first install records nothing
+        assert!(!settle_installed_from(
+            &mut record,
+            "other",
+            "Install",
+            false,
+            false,
+            new()
+        ));
+        assert_eq!(record, pinned());
+
+        // success moves it, once
+        assert!(settle_installed_from(
+            &mut record,
+            "app",
+            "Update",
+            true,
+            true,
+            new()
+        ));
+        assert_eq!(record["app"], "new");
+        assert!(!settle_installed_from(
+            &mut record,
+            "app",
+            "Update",
+            true,
+            true,
+            new()
+        ));
+
+        // removing one branch of two, or failing to remove, keeps it
+        assert!(!settle_installed_from(
+            &mut record,
+            "app",
+            "Remove",
+            true,
+            true,
+            None
+        ));
+        assert!(!settle_installed_from(
+            &mut record,
+            "app",
+            "Remove",
+            false,
+            true,
+            None
+        ));
+        assert_eq!(record["app"], "new");
+        assert!(settle_installed_from(
+            &mut record,
+            "app",
+            "Remove",
+            true,
+            false,
+            None
+        ));
+        assert!(record.is_empty());
+
+        // a reviewed build in a publisher's place has no key
+        let mut record = pinned();
+        assert!(!settle_installed_from(
+            &mut record,
+            "app",
+            "Update",
+            true,
+            true,
+            None
+        ));
+        assert!(settle_installed_from(
+            &mut record,
+            "app",
+            "Install",
+            true,
+            true,
+            None
+        ));
+        assert!(record.is_empty());
+    }
 
     #[test]
     fn deep_links_parse_and_reject() {

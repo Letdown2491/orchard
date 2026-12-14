@@ -7,6 +7,7 @@
 - **Fixed: `flatpak update` could miss a new release for a while.** The remote didn't tell flatpak to check for changes, so it kept using an old copy of the app list and said "Nothing to do". This affects the built-in remote and apps.orchard.rocks.
 - **Fixed: apps.orchard.rocks offered ARM computers the Intel version of every app (issue #47).** Each architecture is now listed with its own builds, so `flatpak install` from the hosted remote can work on aarch64.
 - **Publishing: registry sign-in follows the same rules as the app (issue #27).** The publisher had its own copy of that code, with fewer checks. Your registry password now only goes to an https address, to your own machine, or to a registry you chose to reach over plain http.
+- **Fixed: a failed update could hide a change of publisher (issue #40).** Orchard noted the new publisher before the update ran, so if it failed or was cancelled, the "New publisher key" notice didn't show again. The note is now made only once the update is in place.
 
 ## v0.5.6 (2026-12-13)
 
