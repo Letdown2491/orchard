@@ -71,6 +71,12 @@ pub fn fetch(url: &str) -> Option<PathBuf> {
     if path.exists() {
         return Some(path);
     }
+    // an image already found too large isn't downloaded again every
+    // launch; clearing the image cache forgets the verdict
+    let too_large = dir.join(format!("{:016x}.too-large", fnv1a(url)));
+    if too_large.exists() {
+        return None;
+    }
     orchard_core::web_link(url)?;
     // every connection, redirects included, goes only to public
     // addresses: a catalog image must not make each reader's machine
@@ -94,7 +100,11 @@ pub fn fetch(url: &str) -> Option<PathBuf> {
         .take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&too_large, b""));
+        return None;
+    }
+    if bytes.is_empty() {
         return None;
     }
     std::fs::create_dir_all(&dir).ok()?;

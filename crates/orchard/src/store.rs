@@ -2773,15 +2773,16 @@ impl StoreRoot {
                 {
                     old_flatpak = true;
                     if local_layout {
-                    let _ = this.update(cx, |this, cx| {
-                        this.jobs.remove(&app.app_id);
-                        this.fail(format!(
-                            "{} needs Flatpak 1.17 or newer, and this system has {major}.{minor}. Nothing was changed.",
-                            app.name
-                        ));
-                        cx.notify();
-                    });
-                    return;
+                        let _ = this.update(cx, |this, cx| {
+                            this.jobs.remove(&app.app_id);
+                            let (need_major, need_minor) = orchard_flatpak::IMAGE_INSTALL_SINCE;
+                            this.fail(format!(
+                                "{} needs Flatpak {need_major}.{need_minor} or newer, and this system has {major}.{minor}. Nothing was changed.",
+                                app.name
+                            ));
+                            cx.notify();
+                        });
+                        return;
                     }
                 }
             }
@@ -2836,7 +2837,9 @@ impl StoreRoot {
                     .await
             } else {
                 cx.background_executor()
-                    .spawn(async move { oci::verify_with_assets(&location, pinned.as_deref(), assets.as_deref()) })
+                    .spawn(async move {
+                        oci::verify_with_assets(&location, pinned.as_deref(), assets.as_deref())
+                    })
                     .await
             };
 
@@ -3639,22 +3642,21 @@ impl StoreRoot {
                 // already done (observed: "Uninstalling: directory not
                 // empty" on a deployment already gone), so the fresh
                 // list decides whether the job did its work
-                let done_anyway = matches!(&status, Ok(s) if !s.success()) && match label.as_str() {
-                    "Remove" => !installed.contains_key(&app_id),
-                    "Update" => this
-                        .apps
-                        .iter()
-                        .find(|a| a.app_id == app_id)
-                        .is_some_and(|app| {
-                            installed
-                                .get(&app_id)
-                                .and_then(|deployments| deployments.first())
-                                .is_some_and(|info| {
-                                    !update_available(app, info)
-                                })
-                        }),
-                    _ => false,
-                };
+                let done_anyway = matches!(&status, Ok(s) if !s.success())
+                    && match label.as_str() {
+                        "Remove" => !installed.contains_key(&app_id),
+                        "Update" => this
+                            .apps
+                            .iter()
+                            .find(|a| a.app_id == app_id)
+                            .is_some_and(|app| {
+                                installed
+                                    .get(&app_id)
+                                    .and_then(|deployments| deployments.first())
+                                    .is_some_and(|info| !update_available(app, info))
+                            }),
+                        _ => false,
+                    };
                 // a step that hands over to the next has settled nothing;
                 // a cancel that lost the race to the last step changed
                 // nothing, and that step's build is the one deployed
