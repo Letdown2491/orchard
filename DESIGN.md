@@ -25,9 +25,9 @@ client, not a gatekeeper.**
 | Install scope | User scope for Orchard apps (flatpak's system-scope image install is broken upstream); Flathub installs stay system scope. Carried scope mismatch: GNOME Software may show remote apps as available-but-not-installed until it queries the user installation too |
 | Runtime pre-flight | A publisher install deploys the artifact's own `runtime=` first: already user-deployed, plain install; system-deployed, `--no-deps` (flatpak's `oci:` path never resolves runtimes from remotes, but run time resolves them across installations); deployed nowhere, the runtime installs from the serving remote, user scope first, system scope under polkit |
 | Rendezvous relays | A small, public, versioned relay set; every publisher's manifest must include the Orchard-run relay (`wss://relay.orchard.rocks`), enforced by orchard-publish |
-| Identity for publishing | NIP-46 remote signer; the client never sees a secret key, the signer's pubkey is the identity. The GUI's sign-in (reviews) works this way today; `orchard-publish` still signs with a key file or `ORCHARD_NSEC` until #44 (0.7.0) brings NIP-46 to the publisher |
+| Identity for publishing | NIP-46 remote signer; the client never sees a secret key, the signer's pubkey is the identity. The GUI's sign-in (reviews) works this way today; `orchard-publish` still signs with a key file or `ORCHARD_NSEC` until #44 (0.8.0) brings NIP-46 to the publisher |
 | Reviews | One per identity per app (kind 30065, parameterized replaceable); editing is republishing, the composer pre-fills an existing review |
-| App id ownership | Decided 2026-12-07 (issue #10), ships in 0.7.0. One owner per app id, proven from the id itself (repository proof for `io.github.<account>.*`, an app-id file on the domain for other ids), with first received as the fallback; non-owners are hidden. Rules in "App id ownership" under Trust without review |
+| App id ownership | Decided 2026-12-07 (issue #10), ships in 0.8.0. One owner per app id, proven from the id itself (repository proof for `io.github.<account>.*`, an app-id file on the domain for other ids), with first received as the fallback; non-owners are hidden. Rules in "App id ownership" under Trust without review |
 | Confirmations | One confirm modal for every consequential action (install, update, replace, remove, job cancel, settings clears); no two-press arming, nothing configurable |
 | Update source | An update comes only from the source the installed build came from (its flatpak origin: Flathub or another remote for a reviewed row, `orchard` or the app's own `-origin` remote for a publisher row). Moving an app to another source is a separate Replace action with its own confirm, user scope only (0.6.0) |
 | Update checks | The launch check is unconditional (every session, whatever the setting says); the cadence only picks the repeats: Off, Hourly, Daily (default) |
@@ -239,7 +239,7 @@ Zapstore publishers readable on Orchard day one:
 7. **Honest permissions:** read from the artifact itself, human-readable grants with
    risk levels. The sandbox is the mitigation for permissionlessness.
 
-### App id ownership (decided 2026-12-07, issue #10; ships in 0.7.0)
+### App id ownership (decided 2026-12-07, issue #10; ships in 0.8.0)
 
 Any key can list any app id, so every app id needs exactly one owner, decided the same way by the client and the hosted indexer. The rule lives once, in `orchard-nostr`.
 
@@ -405,7 +405,7 @@ sandbox; bump the pin with the runtime the publish manifest targets, and wipe
 
 ## Risks / open questions
 
-- App id ownership (decided 2026-12-07, see Trust without review; ships in 0.7.0). Residual risks: an unproven id belongs to whoever is received first until someone proves it, and the hosted remote's plain flatpak users follow whatever owner the indexer resolves.
+- App id ownership (decided 2026-12-07, see Trust without review; ships in 0.8.0). Residual risks: an unproven id belongs to whoever is received first until someone proves it, and the hosted remote's plain flatpak users follow whatever owner the indexer resolves.
 - GPUI on Linux is its youngest backend; API churns. Pin the exact version (`=0.3.0`); watch signatures.
 - Review spam / sybil resistance: executed defenses are in Trust without review; the
   residual is accepted: a fresh client with no circle can still be flooded with noise,
