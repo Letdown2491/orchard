@@ -91,6 +91,8 @@ scratch, empty but shippable-looking):
     cp -r build-dir/export tree/export
     cp build-dir/metadata tree/metadata
 
+`flatpak-builder` also leaves an AppStream snippet at `files/share/app-info/xmls/<app-id>.xml.gz`. The publisher replaces it with its own, which names only the version you publish, so `flatpak list` shows the right one. You don't need to delete it.
+
 `metadata` is the sandbox ini `[Application]` plus `[Context]` and
 `[Session Bus Policy]`: what the build declared is what the artifact
 carries, and what the client's permissions viewer shows. Check it by hand

@@ -182,6 +182,10 @@ fn build_layer_tar(
     metadata: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
+    // flatpak-builder leaves its own snippet here, listing every
+    // release the metainfo knows. The generated one below takes its
+    // place: two entries at one path leave the winner to the importer.
+    let snippet = format!("files/share/app-info/xmls/{app_id}.xml.gz");
     for entry in sorted_children(tree)? {
         if let Some(bytes) = metadata
             && entry.file_name().is_some_and(|name| name == "metadata")
@@ -200,6 +204,7 @@ fn build_layer_tar(
             &mut builder,
             &entry,
             &entry.file_name().unwrap().to_string_lossy(),
+            &snippet,
         )?;
     }
     // The appstream snippet: `flatpak list` reads the version column
@@ -228,6 +233,14 @@ fn build_layer_tar(
         "files/share/app-info",
         "files/share/app-info/xmls",
     ] {
+        // the walk above already added the ones the tree carries
+        if tree
+            .join(dir)
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir())
+        {
+            continue;
+        }
         let mut header = tar::Header::new_gnu();
         header.set_entry_type(tar::EntryType::Directory);
         header.set_mode(0o755);
@@ -241,16 +254,23 @@ fn build_layer_tar(
     header.set_mtime(0);
     let xml_gz = gzip(appdata.as_bytes())?;
     header.set_size(xml_gz.len() as u64);
-    builder.append_data(
-        &mut header,
-        format!("files/share/app-info/xmls/{app_id}.xml.gz"),
-        xml_gz.as_slice(),
-    )?;
+    builder.append_data(&mut header, &snippet, xml_gz.as_slice())?;
     builder.finish()?;
     Ok(builder.into_inner()?)
 }
 
-fn add_path(builder: &mut tar::Builder<Vec<u8>>, path: &Path, arcname: &str) -> Result<()> {
+/// Add `path` and everything under it as `arcname`, leaving out the one
+/// entry named `replaced`, which the caller writes itself.
+fn add_path(
+    builder: &mut tar::Builder<Vec<u8>>,
+    path: &Path,
+    arcname: &str,
+    replaced: &str,
+) -> Result<()> {
+    if arcname == replaced {
+        eprintln!("note: {arcname} in the tree is replaced by a generated one for this release");
+        return Ok(());
+    }
     let meta = path.symlink_metadata()?;
     let mut header = tar::Header::new_gnu();
     header.set_mtime(0);
@@ -279,6 +299,7 @@ fn add_path(builder: &mut tar::Builder<Vec<u8>>, path: &Path, arcname: &str) -> 
                 builder,
                 &child,
                 &format!("{arcname}/{}", child.file_name().unwrap().to_string_lossy()),
+                replaced,
             )?;
         }
         return Ok(());
@@ -481,6 +502,48 @@ mod tests {
     /// Links ship with the target they were written with, and the
     /// installed size counts the tree's own files only: no link is
     /// followed, whether it dangles, loops or leaves the tree.
+    /// Every path in the layer once, with or without the snippet
+    /// flatpak-builder leaves in the tree, and the published version in
+    /// the one that ships.
+    #[test]
+    fn layer_paths_are_unique_and_the_generated_snippet_wins() {
+        use std::io::Read as _;
+        let snippet = "files/share/app-info/xmls/com.x.xml.gz";
+        for builder_snippet in [false, true] {
+            let dir = demo_tree(&format!("unique-{builder_snippet}"));
+            let tree = dir.join("tree");
+            if builder_snippet {
+                std::fs::create_dir_all(tree.join("files/share/app-info/xmls")).unwrap();
+                std::fs::write(tree.join(snippet), gzip(b"version=\"9.9.9\"").unwrap()).unwrap();
+                // a neighbour the publisher doesn't generate still ships
+                std::fs::write(tree.join("files/share/app-info/xmls/other.xml"), "x").unwrap();
+            }
+            let layer = build_layer_tar(&tree, "com.x", "1.2.3", None).unwrap();
+            let mut paths = Vec::new();
+            let mut shipped = String::new();
+            for entry in tar::Archive::new(layer.as_slice()).entries().unwrap() {
+                let mut entry = entry.unwrap();
+                let path = entry.path().unwrap().to_string_lossy().into_owned();
+                let path = path.trim_end_matches('/').to_string();
+                if path == snippet {
+                    flate2::read::GzDecoder::new(&mut entry)
+                        .read_to_string(&mut shipped)
+                        .unwrap();
+                }
+                paths.push(path);
+            }
+            let unique: std::collections::BTreeSet<_> = paths.iter().collect();
+            assert_eq!(unique.len(), paths.len(), "duplicate paths in {paths:?}");
+            assert!(shipped.contains("version=\"1.2.3\""), "{shipped}");
+            assert!(!shipped.contains("9.9.9"), "{shipped}");
+            assert_eq!(
+                paths.contains(&"files/share/app-info/xmls/other.xml".to_string()),
+                builder_snippet
+            );
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     #[test]
     fn symlinks_keep_their_targets_and_are_never_followed() {
         let dir =
