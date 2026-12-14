@@ -8,6 +8,12 @@ use std::path::Path;
 pub const PACKAGE: &str = "flatpak-oci";
 pub const MIME: &str = "application/vnd.oci.image.manifest.v1+json";
 
+/// Whether an asset's manifest URL is one every reader will fetch: an
+/// http(s) address with a host.
+pub fn is_asset_url(url: &str) -> bool {
+    crate::oci::web_url(url).is_some()
+}
+
 pub fn hash_hex(value: &str) -> Result<&str> {
     let hex = value.strip_prefix("sha256:").unwrap_or(value);
     if !crate::is_hex64(hex) {

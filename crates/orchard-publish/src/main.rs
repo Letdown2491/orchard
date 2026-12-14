@@ -400,7 +400,7 @@ fn validate_assets(
             bail!("duplicate prepared platform");
         }
         if let Some(url) = &asset.url
-            && !(url.starts_with("https://") || url.starts_with("http://"))
+            && !orchard_core::oci_asset::is_asset_url(url)
         {
             bail!("manifest URL must use HTTP or HTTPS");
         }

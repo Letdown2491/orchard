@@ -102,23 +102,16 @@ impl Location {
                 Some(at) => (&rest[..at], Some(rest[at + 1..].to_string())),
                 None => (rest, None),
             };
-            // an explicit scheme wins over the localhost default; it
-            // must be stripped before the slash split
-            let (scheme, rest) = match rest {
-                r if let Some(host) = r.strip_prefix("http://") => (Some("http"), host),
-                r if let Some(host) = r.strip_prefix("https://") => (Some("https"), host),
-                r => (None, r),
-            };
-            // Registry = up to the first slash; the tag is a trailing colon
-            // in the repository part (a registry port lives before it).
-            let (registry, repository) = rest
-                .split_once('/')
-                .ok_or_else(|| anyhow!("docker:// location needs <registry>/<repo>: {s}"))?;
+            // the same split a publisher's push uses; the tag is a
+            // trailing colon in the repository part (a registry port
+            // lives before it)
+            let (scheme, registry, repository) = split_scheme_registry(rest)
+                .with_context(|| format!("malformed docker:// location: {s}"))?;
             let (repository, tag) = match repository.rfind(':') {
                 Some(i) => (&repository[..i], Some(repository[i + 1..].to_string())),
                 None => (repository, None),
             };
-            if registry.is_empty() || repository.is_empty() {
+            if repository.is_empty() {
                 bail!("malformed docker:// location: {s}");
             }
             return Ok(Location::Registry {
@@ -614,14 +607,22 @@ fn finish_registry_report(
 /// registry's base URL and the repository. The URL a publisher pushes
 /// to and the one it signs both come from here.
 pub fn split_registry(registry_repo: &str) -> Result<(String, &str)> {
-    let (scheme, rest) = match registry_repo.split_once("://") {
+    let (scheme, registry, repository) = split_scheme_registry(registry_repo)?;
+    Ok((registry_base(registry, scheme), repository))
+}
+
+/// `[scheme://]<registry>/<repo>` into its parts: the scheme when one is
+/// written (http or https only), the registry host, and the rest. An
+/// explicit scheme wins over the localhost default of [`registry_base`].
+fn split_scheme_registry(text: &str) -> Result<(Option<&str>, &str, &str)> {
+    let (scheme, rest) = match text.split_once("://") {
         Some((scheme @ ("http" | "https"), rest)) => (Some(scheme), rest),
         Some((scheme, _)) => bail!("registry scheme {scheme} is not http or https"),
-        None => (None, registry_repo),
+        None => (None, text),
     };
     match rest.split_once('/') {
         Some((registry, repository)) if !registry.is_empty() && !repository.is_empty() => {
-            Ok((registry_base(registry, scheme), repository))
+            Ok((scheme, registry, repository))
         }
         _ => bail!("registry must be <registry>/<repo>, e.g. ghcr.io/owner/app"),
     }

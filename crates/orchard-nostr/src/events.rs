@@ -130,7 +130,7 @@ pub fn sign_asset_with_legacy_location(
         anyhow::bail!("asset hash must be bare SHA-256 hex");
     }
     orchard_core::oci_asset::hash_hex(&asset.digest)?;
-    if !(asset.url.starts_with("https://") || asset.url.starts_with("http://")) {
+    if !orchard_core::oci_asset::is_asset_url(&asset.url) {
         anyhow::bail!("asset URL must use HTTP or HTTPS");
     }
     Ok(

@@ -694,7 +694,7 @@ impl Feed {
             };
             if hash.len() != 64
                 || orchard_core::oci_asset::hash_hex(&hash).is_err()
-                || !(url.starts_with("https://") || url.starts_with("http://"))
+                || !orchard_core::oci_asset::is_asset_url(&url)
             {
                 return Ok(false);
             }
