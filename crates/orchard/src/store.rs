@@ -149,6 +149,32 @@ struct ChainedInstall {
     label: &'static str,
 }
 
+/// Ctrl+A, C and X for any text field, through its [`LineEdit`]: true
+/// when `key` was one of them.
+fn clipboard_key(mut edit: LineEdit<'_>, key: &str, cx: &mut gpui::App) -> bool {
+    let taken = match key {
+        "a" => {
+            edit.select_all();
+            None
+        }
+        "c" => edit.copy(),
+        "x" => edit.cut(),
+        _ => return false,
+    };
+    if let Some(text) = taken {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+    true
+}
+
+/// Clipboard text for a one-line field: whitespace runs, newlines
+/// included, become single spaces, or vanish where `spaces` is false.
+fn pasted_line(text: &str, spaces: bool) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(if spaces { " " } else { "" })
+}
+
 /// Why an install from the `orchard` remote can't go ahead.
 #[derive(Debug, PartialEq)]
 enum OfferProblem {
@@ -527,6 +553,9 @@ pub struct StoreRoot {
     /// the search box fields.
     review_cursor: usize,
     review_anchor: Option<usize>,
+    /// The app the review draft was written for: opening the composer
+    /// on another app's page starts a fresh draft.
+    review_draft_for: Option<String>,
     /// Layout handle for the draft text (caret mapping). None until the
     /// first frame with text has been laid out.
     review_layout: Option<TextLayout>,
@@ -646,6 +675,7 @@ impl StoreRoot {
             review_draft: (None, String::new()),
             review_cursor: 0,
             review_anchor: None,
+            review_draft_for: None,
             review_layout: None,
             review_posting: false,
             review_error: None,
@@ -1890,10 +1920,8 @@ impl StoreRoot {
                 this.review_posting = false;
                 match posted {
                     Ok(()) => {
-                        this.review_draft = (None, String::new());
-                        this.review_cursor = 0;
-                        this.review_anchor = None;
-                        this.review_layout = None;
+                        // the next start reads the review just posted
+                        this.set_review_draft(None, (None, String::new()));
                         this.composing = false;
                         this.ensure_reviews(cx);
                     }
@@ -1925,17 +1953,33 @@ impl StoreRoot {
         self.reviews_expanded = true;
         self.review_error = None;
         if self.reviewer.is_some() {
-            if let Some(app_id) = self.selected.clone()
-                && let Some(own) = self.own_review(&app_id).cloned()
-            {
-                self.review_cursor = own.content.len();
-                self.review_draft = (own.rating, own.content);
+            // a draft belongs to the app it was written for: another
+            // app's page starts from its own review, or empty
+            if self.review_draft_for.is_none() || self.review_draft_for != self.selected {
+                let own = self
+                    .selected
+                    .clone()
+                    .and_then(|app_id| self.own_review(&app_id).cloned());
+                self.set_review_draft(
+                    self.selected.clone(),
+                    own.map(|own| (own.rating, own.content)).unwrap_or_default(),
+                );
             }
             self.composing = true;
         } else {
             self.open_signin_modal(true, cx);
         }
         cx.notify();
+    }
+
+    /// Replace the review draft, and everything that points into it,
+    /// for `app` (None: no app's yet). The caret goes to the end.
+    fn set_review_draft(&mut self, app: Option<String>, draft: (Option<f32>, String)) {
+        self.review_cursor = draft.1.len();
+        self.review_draft = draft;
+        self.review_anchor = None;
+        self.review_layout = None;
+        self.review_draft_for = app;
     }
 
     /// Open the sign-in modal and start a fresh pairing session: an
@@ -2051,10 +2095,8 @@ impl StoreRoot {
             secret,
             name: None,
         });
-        self.review_draft = (None, String::new());
-        self.review_cursor = 0;
-        self.review_anchor = None;
-        self.review_layout = None;
+        // the name question borrows the draft as its input
+        self.set_review_draft(None, (None, String::new()));
         self.review_error = None;
         cx.notify();
     }
@@ -2129,18 +2171,15 @@ impl StoreRoot {
                         // back from pairing into the composer: the
                         // same prefill an already-signed-in start
                         // gets, when a review of this app exists
-                        if from_reviews
-                            && let Some(app_id) = this.selected.clone()
-                            && let Some(own) = this.own_review(&app_id).cloned()
-                        {
-                            this.review_draft = (own.rating, own.content.clone());
-                            this.review_cursor = own.content.len();
-                        } else {
-                            this.review_draft = (None, String::new());
-                            this.review_cursor = 0;
-                        }
-                        this.review_anchor = None;
-                        this.review_layout = None;
+                        let own = from_reviews
+                            .then(|| this.selected.clone())
+                            .flatten()
+                            .and_then(|app_id| this.own_review(&app_id).cloned());
+                        let draft_for = from_reviews.then(|| this.selected.clone()).flatten();
+                        this.set_review_draft(
+                            draft_for,
+                            own.map(|own| (own.rating, own.content)).unwrap_or_default(),
+                        );
                         this.review_error = None;
                         if !named_locally {
                             // an established key: their name comes from
@@ -2206,10 +2245,7 @@ impl StoreRoot {
         self.signin_for_review = false;
         self.connect = None;
         self.pending_reviewer = None;
-        self.review_draft = (None, String::new());
-        self.review_cursor = 0;
-        self.review_anchor = None;
-        self.review_layout = None;
+        self.set_review_draft(None, (None, String::new()));
         self.review_error = None;
     }
 
@@ -2416,7 +2452,7 @@ impl StoreRoot {
 
     /// The relay draft's selected byte range, ordered.
     fn relay_selection(&self) -> (usize, usize) {
-        line_edit::selection(self.relay_cursor, self.relay_anchor, self.relay_draft.len())
+        line_edit::selection(self.relay_cursor, self.relay_anchor, &self.relay_draft)
     }
 
     fn insert_relay_text(&mut self, text: &str) {
@@ -3722,13 +3758,12 @@ impl StoreRoot {
                 "left" | "right" | "home" | "end" | "backspace" | "delete" => {
                     self.review_edit().key(key, shift);
                 }
-                "a" if ctrl => {
-                    self.review_edit().select_all();
+                "a" | "c" | "x" if ctrl => {
+                    clipboard_key(self.review_edit(), key, cx);
                 }
                 "v" if ctrl => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        let pasted: String = text.split_whitespace().collect();
-                        self.insert_draft_text(&pasted);
+                        self.insert_draft_text(&pasted_line(&text, true));
                     }
                 }
                 "space" => self.insert_draft_text(" "),
@@ -3764,6 +3799,14 @@ impl StoreRoot {
                 }
                 "left" | "right" | "home" | "end" | "backspace" | "delete" => {
                     self.review_edit().key(key, shift);
+                }
+                "a" | "c" | "x" if ctrl => {
+                    clipboard_key(self.review_edit(), key, cx);
+                }
+                "v" if ctrl => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        self.insert_draft_text(&pasted_line(&text, true));
+                    }
                 }
                 "space" => self.insert_draft_text(" "),
                 other if other.chars().count() == 1 && !ctrl => {
@@ -3826,24 +3869,13 @@ impl StoreRoot {
                 "left" | "right" | "home" | "end" | "backspace" | "delete" => {
                     self.relay_edit().key(key, shift);
                 }
-                "a" if ctrl => {
-                    self.relay_edit().select_all();
-                }
-                "c" | "x" if ctrl => {
-                    let mut edit = self.relay_edit();
-                    let selected = edit.selected().to_string();
-                    if !selected.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(selected));
-                        if key == "x" {
-                            edit.insert("");
-                        }
-                    }
+                "a" | "c" | "x" if ctrl => {
+                    clipboard_key(self.relay_edit(), key, cx);
                 }
                 "v" if ctrl => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                         // a pasted URL may carry whitespace or a newline
-                        let pasted: String = text.split_whitespace().collect();
-                        self.insert_relay_text(&pasted);
+                        self.insert_relay_text(&pasted_line(&text, false));
                     }
                 }
                 "enter" => self.add_relay_from_draft(cx),
@@ -3862,26 +3894,8 @@ impl StoreRoot {
             "left" | "right" | "home" | "end" => {
                 self.search_edit().key(key, shift);
             }
-            "a" if ctrl => {
-                self.anchor = Some(0);
-                self.cursor = self.search.len();
-            }
-            "c" if ctrl => {
-                let (start, end) = self.selection();
-                if start != end {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        self.search[start..end].to_string(),
-                    ));
-                }
-            }
-            "x" if ctrl => {
-                let (start, end) = self.selection();
-                if start != end {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        self.search[start..end].to_string(),
-                    ));
-                    self.delete_text(false);
-                }
+            "a" | "c" | "x" if ctrl => {
+                clipboard_key(self.search_edit(), key, cx);
             }
             "v" if ctrl => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -4040,16 +4054,12 @@ impl StoreRoot {
     /// The draft's selected byte range, ordered; `(cursor, cursor)`
     /// when empty.
     fn draft_selection(&self) -> (usize, usize) {
-        line_edit::selection(
-            self.review_cursor,
-            self.review_anchor,
-            self.review_draft.1.len(),
-        )
+        line_edit::selection(self.review_cursor, self.review_anchor, &self.review_draft.1)
     }
 
     /// The selected byte range, ordered. `(cursor, cursor)` when empty.
     fn selection(&self) -> (usize, usize) {
-        line_edit::selection(self.cursor, self.anchor, self.search.len())
+        line_edit::selection(self.cursor, self.anchor, &self.search)
     }
 
     /// Scroll the virtualized list so row `ix` is visible (keyboard

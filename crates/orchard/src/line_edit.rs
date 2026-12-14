@@ -2,12 +2,22 @@
 //! relay field share: a text, a cursor and an optional selection anchor,
 //! all byte offsets that always sit on char boundaries.
 
-/// The ordered selected byte range, `(cursor, cursor)` when nothing is
-/// selected. Clamped to `len`, so a stale cursor cannot slice past the
-/// end.
-pub fn selection(cursor: usize, anchor: Option<usize>, len: usize) -> (usize, usize) {
-    let cursor = cursor.min(len);
-    match anchor.map(|anchor| anchor.min(len)) {
+/// `offset` moved onto `text`: clamped to its end, then back to the
+/// start of the char it falls inside. A cursor or anchor left over from
+/// another text can't then slice it mid-char.
+fn snap(text: &str, offset: usize) -> usize {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
+}
+
+/// The ordered selected byte range of `text`, `(cursor, cursor)` when
+/// nothing is selected, both ends snapped onto it (see [`snap`]).
+pub fn selection(cursor: usize, anchor: Option<usize>, text: &str) -> (usize, usize) {
+    let cursor = snap(text, cursor);
+    match anchor.map(|anchor| snap(text, anchor)) {
         Some(anchor) => (anchor.min(cursor), anchor.max(cursor)),
         None => (cursor, cursor),
     }
@@ -23,7 +33,7 @@ pub struct LineEdit<'a> {
 
 impl LineEdit<'_> {
     pub fn selection(&self) -> (usize, usize) {
-        selection(*self.cursor, *self.anchor, self.text.len())
+        selection(*self.cursor, *self.anchor, self.text)
     }
 
     pub fn selected(&self) -> &str {
@@ -34,6 +44,18 @@ impl LineEdit<'_> {
     pub fn select_all(&mut self) {
         *self.anchor = Some(0);
         *self.cursor = self.text.len();
+    }
+
+    /// The selected text, for the clipboard; None when nothing is.
+    pub fn copy(&self) -> Option<String> {
+        Some(self.selected().to_string()).filter(|text| !text.is_empty())
+    }
+
+    /// Take the selected text out, for the clipboard.
+    pub fn cut(&mut self) -> Option<String> {
+        let taken = self.copy()?;
+        self.insert("");
+        Some(taken)
     }
 
     /// Insert at the cursor, replacing any selection.
@@ -66,7 +88,7 @@ impl LineEdit<'_> {
     /// End move (extending the selection when `extend`), Backspace and
     /// Delete delete. False for any other key.
     pub fn key(&mut self, key: &str, extend: bool) -> bool {
-        let cursor = (*self.cursor).min(self.text.len());
+        let cursor = snap(self.text, *self.cursor);
         let target = match key {
             "backspace" | "delete" => {
                 self.delete(key == "backspace");
@@ -154,7 +176,36 @@ mod tests {
 
     #[test]
     fn a_stale_cursor_is_clamped() {
-        assert_eq!(selection(10, Some(2), 4), (2, 4));
-        assert_eq!(selection(10, None, 4), (4, 4));
+        assert_eq!(selection(10, Some(2), "abcd"), (2, 4));
+        assert_eq!(selection(10, None, "abcd"), (4, 4));
+    }
+
+    /// The 0.6.0 audit's crash: an anchor left over from another draft
+    /// lands inside a multi-byte char of the new one.
+    #[test]
+    fn a_stale_anchor_snaps_to_a_char_boundary() {
+        let mut field = Field("aé😀b".into(), 0, Some(4));
+        assert_eq!(field.edit().selection(), (0, 3));
+        field.1 = 2;
+        field.2 = None;
+        field.edit().insert("x");
+        assert_eq!(field.0, "axé😀b");
+        // inside the emoji: snapped to its start, then one char left
+        field.1 = 6;
+        field.edit().key("left", false);
+        assert_eq!(field.1, 2);
+    }
+
+    #[test]
+    fn copy_and_cut_take_the_selection_only() {
+        let mut field = Field::new("relay");
+        assert_eq!(field.edit().copy(), None);
+        assert_eq!(field.edit().cut(), None);
+        assert_eq!(field.0, "relay");
+        field.edit().key("left", true);
+        field.edit().key("left", true);
+        assert_eq!(field.edit().copy().as_deref(), Some("ay"));
+        assert_eq!(field.edit().cut().as_deref(), Some("ay"));
+        assert_eq!((field.0.as_str(), field.1, field.2), ("rel", 3, None));
     }
 }
