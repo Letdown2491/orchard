@@ -1448,7 +1448,7 @@ mod tests {
         );
         let mut feed = Feed::new();
         absorb_all(&mut feed, &[app, asset, release]);
-        let catalog = feed.catalog();
+        let catalog = feed.catalog_for("linux-x86_64");
         assert_eq!(catalog.apps.len(), 1);
         let entry = &catalog.apps[0];
         assert_eq!(entry.app_id, "com.example.Hello");
@@ -2150,7 +2150,7 @@ mod tests {
         );
         let mut feed = Feed::new();
         absorb_all(&mut feed, &[app, asset, release]);
-        let catalog = feed.catalog();
+        let catalog = feed.catalog_for("linux-x86_64");
         assert_eq!(catalog.apps.len(), 1);
         let entry = &catalog.apps[0];
         assert_eq!(entry.version, "0.64.14");
@@ -2218,7 +2218,7 @@ mod tests {
         );
         let mut feed = Feed::new();
         absorb_all(&mut feed, &[app, appimage, bundle, release]);
-        let catalog = feed.catalog();
+        let catalog = feed.catalog_for("linux-x86_64");
         assert_eq!(catalog.apps.len(), 1);
         let entry = &catalog.apps[0];
         assert!(

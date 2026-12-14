@@ -352,7 +352,7 @@ mod tests {
         for event in [&listing, &asset, &release] {
             feed.absorb(event.clone()).unwrap();
         }
-        let catalog = feed.catalog();
+        let catalog = feed.catalog_for("linux-x86_64");
         assert_eq!(catalog.apps.len(), 1);
         let app = &catalog.apps[0];
         assert_eq!(app.version, "1.0.0");
