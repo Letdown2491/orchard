@@ -156,7 +156,7 @@ jobs:
           podman run --rm -v "$PWD:/work:Z" -w /work \
             -e ORCHARD_NSEC -e GITHUB_TOKEN \
             -e ORCHARD_PUBLISH_VERSION="${GITHUB_REF_NAME#v}" \
-            registry.fedoraproject.org/fedora:43 \
+            registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 \
             dist/bin/orchard-publish self/orchard.publish.toml \
             --asset dist/rocks.orchard.Orchard-linux-x86_64.asset.json \
             --asset dist/rocks.orchard.Orchard-linux-aarch64.asset.json --legacy-oci --prove

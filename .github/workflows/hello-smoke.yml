@@ -26,8 +26,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y podman
       - name: Build native publisher and verification probe
         run: |
-          ./scripts/build.sh build --release -p orchard-publish
-          ./scripts/build.sh build --release -p orchard-nostr --example hello_smoke
+          ./scripts/build.sh build --release --locked -p orchard-publish
+          ./scripts/build.sh build --release --locked -p orchard-nostr --example hello_smoke
       - name: Prepare offline and upload to the demo registry
         run: python3 scripts/hello-smoke.py prepare '${{ matrix.arch }}'
       # An artifact ZIP does not retain executable modes or OCI tree permissions.
@@ -61,8 +61,8 @@ jobs:
           for archive in artifacts/*.tgz; do tar -C target/hello-smoke -xzf "$archive"; done
       - name: Prepare native binary environment and local relay
         run: |
-          podman pull registry.fedoraproject.org/fedora:43
-          podman tag registry.fedoraproject.org/fedora:43 localhost/orchard-dev-rust
+          podman pull registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
+          podman tag registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 localhost/orchard-dev-rust
           podman build -t localhost/orchard-relay -f containers/orchard-relay.containerfile containers/
       - name: Re-host layouts and publish one combined release
         run: python3 scripts/hello-smoke.py publish
@@ -113,8 +113,8 @@ jobs:
           mkdir -p target/hello-smoke
           for archive in artifacts/*.tgz; do tar -C target/hello-smoke -xzf "$archive"; done
           cp artifacts/events.jsonl target/hello-smoke/events.jsonl
-          podman pull registry.fedoraproject.org/fedora:43
-          podman tag registry.fedoraproject.org/fedora:43 localhost/orchard-dev-rust
+          podman pull registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
+          podman tag registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 localhost/orchard-dev-rust
           python3 scripts/hello-smoke.py restore '${{ matrix.arch }}'
       - name: Install and launch on the native architecture
         shell: bash

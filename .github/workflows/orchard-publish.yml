@@ -41,7 +41,7 @@ on:
         type: string
         required: true
       version:
-        description: Unused placeholder; the manifest's [release].version is the truth
+        description: Deprecated and unused, kept so callers that still pass it keep working; the manifest's [release].version is the truth
         type: string
         required: false
         default: ""

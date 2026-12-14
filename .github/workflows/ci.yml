@@ -34,3 +34,13 @@ jobs:
 
       - name: Test
         run: ./scripts/build.sh test --locked --workspace --all-targets
+
+  # the same tests on ARM, where half the shipped builds run: what is
+  # arch-specific (the platform tags, the ref arch, the per-arch index)
+  # is only ever exercised here
+  test-aarch64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Test
+        run: ./scripts/build.sh test --locked --workspace --all-targets

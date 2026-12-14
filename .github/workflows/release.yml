@@ -258,9 +258,22 @@ jobs:
           [ -s "$RUNNER_TEMP/orchard-notes.md" ] || { echo "no CHANGELOG section for v$tag" >&2; exit 1; }
           gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/orchard-notes.md" -R "$GITHUB_REPOSITORY"
 
+  pubkey:
+    # the one writer of minisign.pub: several jobs uploading one file
+    # name at once delete it under each other and fail (v0.5.6, issue
+    # #48). Its own job, so a failed package job can't keep the key off
+    # a release whose other files it signs.
+    needs: gates
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Attach the minisign public key
-        # here and nowhere else: several jobs uploading one file name at
-        # once delete it under each other and fail (v0.5.6, issue #48)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" packaging/minisign.pub --clobber -R "$GITHUB_REPOSITORY"
+        run: |
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --notes "Release notes follow when every package is attached." ||
+            gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$GITHUB_REF_NAME" packaging/minisign.pub --clobber -R "$GITHUB_REPOSITORY"

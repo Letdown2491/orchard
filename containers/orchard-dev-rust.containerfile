@@ -13,7 +13,9 @@
 #
 #   podman build -t localhost/orchard-dev-rust \
 #     -f containers/orchard-dev-rust.containerfile containers/
-FROM fedora:43
+# Pinned by digest (the fedora:43 index, both arches); bump it with
+# the tag when the runtime moves.
+FROM registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
 
 RUN dnf -y install gcc pkgconf-pkg-config fontconfig-devel freetype-devel \
       libxkbcommon-devel libxkbcommon-x11-devel clang-devel \
