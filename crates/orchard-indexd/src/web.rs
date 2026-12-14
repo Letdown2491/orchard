@@ -462,7 +462,13 @@ pub fn detail_page(
         };
         format!("<h2>Reviews</h2><p class=\"muted\">{summary}</p>{cards}{more}")
     };
-    let links: String = match (&app.homepage, &app.repository) {
+    // a catalog from before links were checked may still carry others
+    let link = |url: &Option<String>| {
+        url.as_deref()
+            .and_then(orchard_core::web_link)
+            .map(str::to_string)
+    };
+    let links: String = match (&link(&app.homepage), &link(&app.repository)) {
         (Some(home), Some(repo)) => format!(
             "<p><a href=\"{}\" rel=\"noopener\">Homepage</a> &middot; <a href=\"{}\" \
              rel=\"noopener\">Source repository</a></p>",
@@ -559,6 +565,10 @@ pub fn detail_page(
 }
 
 /// The cache header for both pages.
+/// The pages run no script and load only images: a link that slipped
+/// past the checks still cannot run anything on this origin.
+pub const CONTENT_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src https: http:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 pub fn cache_header() -> &'static str {
     CACHE_HEADER
 }

@@ -149,6 +149,7 @@ nip05 = "you@yourdomain.example"        # optional; the verified-address claim
 
 Field notes:
 
+- `icon`, `screenshots`, `repository` and `homepage` must be plain `https://` (or `http://`) addresses; Orchard leaves out any other kind of link. A git repository on Nostr (`nostr://<npub>/<relay>/<name>`) is shown as its gitworkshop.dev page. Images must be on a public address and under 16 MiB.
 - `channel` is what the client shows and `branch` is what flatpak deploys:
   they must agree, and publication fails otherwise. `stable` and `main`
   (and no channel) all mean the stable branch; any other channel name

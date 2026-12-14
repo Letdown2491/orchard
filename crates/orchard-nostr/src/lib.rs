@@ -19,6 +19,7 @@
 //! verified (id hash + Schnorr signature), accumulated, and projected into
 //! Orchard's [`CatalogFile`]. The relay transport lives elsewhere.
 
+use orchard_core::web_link;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -125,6 +126,18 @@ struct Listing {
     homepage: Option<String>,
 }
 
+/// A listing's repository as a web link. A git repository on Nostr
+/// (`nostr://<npub>/<relay>/<name>`, as ngit writes it) opens in
+/// gitworkshop.dev's web view, as other ngit listings already link it,
+/// rather than in whatever handles `nostr:` on the reader's machine.
+fn repository_link(url: &str) -> Option<String> {
+    let link = match url.strip_prefix("nostr://") {
+        Some(path) => format!("https://gitworkshop.dev/{path}"),
+        None => url.to_string(),
+    };
+    web_link(&link).is_some().then_some(link)
+}
+
 /// How far ahead of this clock an event may be dated: room for a
 /// signer's clock running fast, and no more.
 pub const MAX_FUTURE_SKEW: u64 = 15 * 60;
@@ -204,7 +217,7 @@ impl Asset {
             return blob.mime == orchard_core::oci_asset::MIME;
         }
         match self.location.as_deref() {
-            Some(loc) if loc.starts_with("oci:") || loc.starts_with("docker://") => true,
+            Some(loc) if loc.starts_with("docker://") => true,
             _ => {
                 self.content_type.as_deref() == Some("application/vnd.flatpak")
                     || self
@@ -525,17 +538,22 @@ impl Feed {
                     .or_else(|| parts.tag("d"))
                     .unwrap_or_default(),
                 summary: parts.tag("summary").unwrap_or_default(),
-                icon_url: parts.tag("icon"),
+                icon_url: parts.tag("icon").filter(|url| web_link(url).is_some()),
                 categories: parts.tag_values("t"),
-                screenshots: parts.tag_values("screenshot"),
+                screenshots: parts
+                    .tag_values("screenshot")
+                    .into_iter()
+                    .filter(|url| web_link(url).is_some())
+                    .collect(),
                 platforms,
-                repository: parts.tag("repository"),
-                homepage: parts.tag("url").or_else(|| {
-                    parts
-                        .tag_values("h")
-                        .into_iter()
-                        .find(|value| value.starts_with("https://") || value.starts_with("http://"))
-                }),
+                repository: parts
+                    .tag("repository")
+                    .and_then(|url| repository_link(&url)),
+                homepage: parts
+                    .tag("url")
+                    .into_iter()
+                    .chain(parts.tag_values("h"))
+                    .find(|value| web_link(value).is_some()),
                 event,
             },
         );
@@ -650,6 +668,13 @@ impl Feed {
     fn absorb_asset(&mut self, event: Event, parts: Parts) -> Result<bool> {
         let digest = parts.tag("x").map(normalize_digest);
         let location = parts.tag("url").or_else(|| parts.tag("oci"));
+        // a path on the reader's own disk is not a publisher's to name
+        if location
+            .as_deref()
+            .is_some_and(|location| location.starts_with("oci:"))
+        {
+            return Ok(false);
+        }
         if !digest_agrees(digest.as_deref(), location.as_deref()) {
             return Ok(false);
         }
@@ -1392,7 +1417,7 @@ mod tests {
                 ("i", "com.example.Hello"),
                 ("x", DIGEST),
                 ("version", "1.0.0"),
-                ("oci", "oci:/srv/registry/hello"),
+                ("oci", "docker://localhost:5000/hello"),
                 ("runtime", "org.freedesktop.Platform/x86_64/25.08"),
             ],
         );
@@ -1428,7 +1453,7 @@ mod tests {
         );
         assert_eq!(entry.version, "1.0.0");
         assert_eq!(entry.flatpak_ref, "app/com.example.Hello/x86_64/stable");
-        assert_eq!(entry.location, "oci:/srv/registry/hello");
+        assert_eq!(entry.location, "docker://localhost:5000/hello");
         assert_eq!(
             entry.digest.as_deref(),
             Some(format!("sha256:{DIGEST}").as_str())
@@ -1458,7 +1483,7 @@ mod tests {
                     ("x", DIGEST),
                     ("version", version),
                     ("f", platform),
-                    ("oci", "oci:/srv/registry/hello"),
+                    ("oci", "docker://localhost:5000/hello"),
                 ],
             );
             let asset_id = asset.id.to_string();
@@ -1540,7 +1565,7 @@ mod tests {
                 ("x", DIGEST),
                 ("version", "1.0.0"),
                 ("f", "linux-aarch64"),
-                ("oci", "oci:/srv/registry/hello"),
+                ("oci", "docker://localhost:5000/hello"),
             ],
         );
         let asset_id = asset.id.to_string();
@@ -1604,7 +1629,7 @@ mod tests {
                     ("i", "com.example.Hello"),
                     ("x", DIGEST),
                     ("version", "1.0.0"),
-                    ("oci", "oci:/srv/registry/hello"),
+                    ("oci", "docker://localhost:5000/hello"),
                     ("runtime", "org.freedesktop.Platform/x86_64/25.08"),
                 ],
             );
@@ -1701,7 +1726,7 @@ mod tests {
                     ("i", "com.example.Hello"),
                     ("x", DIGEST),
                     ("version", "1.0.0"),
-                    ("oci", "oci:/srv/registry/hello"),
+                    ("oci", "docker://localhost:5000/hello"),
                     ("runtime", "org.freedesktop.Platform/x86_64/25.08"),
                 ],
             );
@@ -1788,7 +1813,7 @@ mod tests {
                 ("i", "com.example.Hello"),
                 ("x", DIGEST),
                 ("version", "1.0.0"),
-                ("oci", "oci:/srv/registry/hello"),
+                ("oci", "docker://localhost:5000/hello"),
                 ("runtime", "org.freedesktop.Platform/x86_64/25.08"),
             ],
         );
@@ -1859,7 +1884,7 @@ mod tests {
                     ("i", app_id),
                     ("x", DIGEST),
                     ("version", "1.0.0"),
-                    ("oci", "oci:/srv/registry/hello"),
+                    ("oci", "docker://localhost:5000/hello"),
                     ("runtime", "org.freedesktop.Platform/x86_64/25.08"),
                 ],
             );
@@ -1906,6 +1931,49 @@ mod tests {
             .find(|app| app.app_id == "com.victim.App" && app.publisher.pubkey == squatter_key)
             .expect("the squatter's row is listed");
         assert_eq!(squatted.successor_to, None);
+    }
+
+    /// A link is shown, opened and fetched as is: only plain web
+    /// addresses get that far, and a publisher cannot point a reader at
+    /// a path on their own disk.
+    #[test]
+    fn listings_keep_only_web_links_and_assets_no_local_paths() {
+        let keys = demo_keys();
+        let listing = signed(
+            &keys,
+            KIND_APP,
+            "",
+            vec![
+                ("d", "com.example.Hello"),
+                ("f", "linux-x86_64"),
+                ("url", "javascript:alert(1)"),
+                ("h", "https://home.example"),
+                ("repository", "file:///etc"),
+                ("icon", "smb://lan/icon.png"),
+                ("screenshot", "https://shots.example/1.png"),
+                ("screenshot", "file:///2.png"),
+            ],
+        );
+        let mut feed = Feed::new();
+        absorb_all(&mut feed, &[listing]);
+        let entry = feed.listings.values().next().unwrap();
+        assert_eq!(entry.homepage.as_deref(), Some("https://home.example"));
+        assert_eq!(entry.repository, None);
+        assert_eq!(entry.icon_url, None);
+        assert_eq!(entry.screenshots, vec!["https://shots.example/1.png"]);
+        assert_eq!(
+            repository_link("nostr://npub1abc/relay.ngit.dev/armada").as_deref(),
+            Some("https://gitworkshop.dev/npub1abc/relay.ngit.dev/armada")
+        );
+        assert_eq!(repository_link("nostr://npub1abc/a b"), None);
+
+        let local = signed(
+            &keys,
+            KIND_ASSET,
+            "",
+            vec![("x", DIGEST), ("oci", "oci:/home/someone/layout")],
+        );
+        assert!(!feed.absorb(local).unwrap());
     }
 
     #[test]
@@ -2190,7 +2258,7 @@ mod tests {
             &keys,
             KIND_ASSET,
             "",
-            vec![("x", DIGEST), ("oci", "oci:/srv/hello")],
+            vec![("x", DIGEST), ("oci", "docker://localhost:5000/hello")],
         );
         let asset_id = asset.id.to_string();
         let release = signed(
@@ -2226,7 +2294,7 @@ mod tests {
             &keys,
             KIND_ASSET,
             "",
-            vec![("x", DIGEST), ("oci", "oci:/srv/hello")],
+            vec![("x", DIGEST), ("oci", "docker://localhost:5000/hello")],
         );
         let asset_id = asset.id.to_string();
         let stable = signed(
@@ -2321,7 +2389,7 @@ mod tests {
             vec![
                 ("i", "com.example.Hello"),
                 ("x", DIGEST),
-                ("oci", "oci:/srv/registry/hello"),
+                ("oci", "docker://localhost:5000/hello"),
             ],
         );
         let asset_id = asset.id.to_string();

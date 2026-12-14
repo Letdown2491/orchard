@@ -8,6 +8,10 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+/// The largest image kept: a screenshot is well under this, and a body
+/// that keeps coming stops here instead of filling memory.
+const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
 /// The cache root: `$XDG_CACHE_HOME/orchard` or `$HOME/.cache/orchard`.
 fn root() -> PathBuf {
     let base = std::env::var_os("XDG_CACHE_HOME")
@@ -67,16 +71,35 @@ pub fn fetch(url: &str) -> Option<PathBuf> {
     if path.exists() {
         return Some(path);
     }
+    orchard_core::web_link(url)?;
+    // every address the name resolves to, redirects included, must be
+    // public: a catalog image must not make each reader's machine call
+    // into their own network
     let agent = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(15))
+        .resolver(|netloc: &str| {
+            use std::net::ToSocketAddrs as _;
+            let public: Vec<_> = netloc
+                .to_socket_addrs()?
+                .filter(|addr| orchard_core::is_public_ip(addr.ip()))
+                .collect();
+            if public.is_empty() {
+                return Err(std::io::Error::other("not a public address"));
+            }
+            Ok(public)
+        })
         .build();
     let response = agent.get(url).call().ok()?;
     if !(200..300).contains(&response.status()) {
         return None;
     }
     let mut bytes = Vec::new();
-    response.into_reader().read_to_end(&mut bytes).ok()?;
-    if bytes.is_empty() {
+    response
+        .into_reader()
+        .take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
         return None;
     }
     std::fs::create_dir_all(&dir).ok()?;

@@ -697,6 +697,7 @@ fn web_response(
         [
             (header::CACHE_CONTROL, web::cache_header()),
             (header::ETAG, tag.as_str()),
+            (header::CONTENT_SECURITY_POLICY, web::CONTENT_POLICY),
         ],
         Html(body),
     )

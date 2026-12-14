@@ -9148,8 +9148,11 @@ fn project_link(
         .text_color(ui::accent())
         .hover(|style| style.text_color(ui::text()))
         .on_click(move |_e: &ClickEvent, _window, _cx| {
-            // host default handler, fire and forget
-            let _ = std::process::Command::new("xdg-open").arg(&open).spawn();
+            // host default handler, fire and forget; a catalog from an
+            // older indexd may still carry a link of another scheme
+            if orchard_core::web_link(&open).is_some() {
+                let _ = std::process::Command::new("xdg-open").arg(&open).spawn();
+            }
         })
         .child(ui::icon(icon, 13., ui::accent()))
         .child(url)
@@ -9823,10 +9826,18 @@ fn proof_url(repository: &str) -> Option<String> {
     let rest = rest.strip_prefix("github.com/")?;
     let rest = rest.trim_end_matches('/');
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    let mut parts = rest.split('/');
-    let owner = parts.next()?.trim();
-    let repo = parts.next()?.trim().trim_end_matches(".git");
-    if owner.is_empty() || repo.is_empty() {
+    // exactly owner/repo, in GitHub's own characters: the link a
+    // reader clicks must be the repository whose proof was checked,
+    // and `..` or an encoded dot would make them two
+    let (owner, repo) = rest.split_once('/')?;
+    let name = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    if !name(owner) || !name(repo) {
         return None;
     }
     Some(format!(
@@ -10325,6 +10336,30 @@ fn update_available(app: &StoreApp, installed: &InstalledInfo) -> bool {
 mod tests {
     use super::*;
     use orchard_core::{CatalogApp, Publisher};
+
+    /// The check mark sits on the repository link, so the proof must
+    /// come from that very repository.
+    #[test]
+    fn the_proof_is_read_from_the_linked_repository_only() {
+        let proof = |owner_repo: &str| {
+            Some(format!(
+                "https://raw.githubusercontent.com/{owner_repo}/HEAD/orchard.txt"
+            ))
+        };
+        for (link, expected) in [
+            ("https://github.com/owner/app", proof("owner/app")),
+            ("https://www.github.com/owner/app.git/", proof("owner/app")),
+            ("https://github.com/my-org/app.rs", proof("my-org/app.rs")),
+            ("https://github.com/attacker/x/../../famous/app", None),
+            ("https://github.com/attacker/%2e%2e/famous", None),
+            ("https://github.com/owner/app/tree/main", None),
+            ("https://github.com/owner/..", None),
+            ("https://github.com/owner", None),
+            ("https://gitlab.com/owner/app", None),
+        ] {
+            assert_eq!(proof_url(link), expected, "{link}");
+        }
+    }
 
     /// Permissions read for one build never stand in for another's.
     #[test]
