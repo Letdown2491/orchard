@@ -214,18 +214,66 @@ fn check_offer(flatpak_ref: &str, digest: &str) -> Result<(), OfferProblem> {
     offered.then_some(()).ok_or(OfferProblem::NotOffered)
 }
 
+/// How one step of a job ended, as far as the `installed_from` record
+/// is concerned.
+struct StepEnd<'a> {
+    label: &'a str,
+    /// The user pressed cancel while the step ran.
+    cancelled: bool,
+    /// flatpak reported success.
+    succeeded: bool,
+    /// Another step follows this one.
+    continues: bool,
+    /// The check before the next step refused it.
+    check_failed: bool,
+    /// flatpak reported failure, but the fresh list shows the work done.
+    done_anyway: bool,
+}
+
+/// Whether a job's end settles the record (Some), and if so whether
+/// the job did its work. A step that hands over to the next settles
+/// nothing; a cancel stops the chain, so it settles as unfinished,
+/// unless it lost the race to the last step, whose build is then the
+/// one deployed. A failure counts as done only for a Remove: with two
+/// publishers of one id, an update's "nothing newer" may be the other
+/// one's answer.
+fn job_settles(end: &StepEnd) -> Option<bool> {
+    if !end.cancelled && end.succeeded && end.continues {
+        return None;
+    }
+    Some(
+        (end.succeeded && !end.continues && !end.check_failed)
+            || (end.done_anyway && end.label == "Remove"),
+    )
+}
+
+/// Whether one of the app's deployments came from Orchard's side: the
+/// `orchard` remote, or the `-origin` remote of an image or bundle.
+fn orchard_build_left(installed: &HashMap<String, Vec<InstalledInfo>>, app_id: &str) -> bool {
+    installed.get(app_id).is_some_and(|deployments| {
+        deployments.iter().any(|info| {
+            info.origin.as_deref().is_some_and(|origin| {
+                origin == orchard_flatpak::REMOTE_NAME || origin.ends_with("-origin")
+            })
+        })
+    })
+}
+
 /// Bring the record of whose build is deployed (`installed_from`) in
 /// line with a job that ended. `finished` says the job's last step did
 /// its work: a failed or cancelled one leaves the record alone, so a
 /// new key is still announced the next time. `publisher` is the key
 /// whose build the job deployed, None for a reviewed channel's.
+/// `orchard_left` says a build from Orchard's side is still deployed
+/// (see [`orchard_build_left`]): a reviewed install beside it, or the
+/// removal of another branch or source, keeps the record.
 /// Returns whether the record changed.
 fn settle_installed_from(
     record: &mut std::collections::BTreeMap<String, String>,
     app_id: &str,
     label: &str,
     finished: bool,
-    still_installed: bool,
+    orchard_left: bool,
     publisher: Option<String>,
 ) -> bool {
     if !finished {
@@ -235,10 +283,7 @@ fn settle_installed_from(
         ("Install" | "Update", Some(key)) => {
             record.insert(app_id.to_string(), key.clone()) != Some(key)
         }
-        // a reviewed build took the place of a publisher's
-        ("Install", None) => record.remove(app_id).is_some(),
-        // another branch may still be deployed
-        ("Remove", _) if !still_installed => record.remove(app_id).is_some(),
+        ("Install" | "Remove", None) if !orchard_left => record.remove(app_id).is_some(),
         _ => false,
     }
 }
@@ -3431,11 +3476,29 @@ impl StoreRoot {
             let (mut child, pid, stdout, stderr) = match prepared {
                 Ok(ok) => ok,
                 Err(err) => {
+                    // a later step may follow its own uninstall: say so
+                    // when the app is gone
+                    let fresh = cx
+                        .background_executor()
+                        .spawn(async move { list_installed() })
+                        .await;
                     let _ = this.update(cx, |this, cx| {
-                        this.fail(format!("{label}: {err}"));
+                        let removed = label == "Update"
+                            && fresh
+                                .as_ref()
+                                .is_some_and(|installed| !installed.contains_key(&app_id));
+                        if removed {
+                            this.fail(format!(
+                                "{label}: {err} The installed version was removed; press Install to put it back."
+                            ));
+                        } else {
+                            this.fail(format!("{label}: {err}"));
+                        }
                         this.jobs.remove(&app_id);
                         this.deploying_from.remove(&app_id);
-                        this.refresh_installed(cx);
+                        if let Some(installed) = fresh {
+                            this.installed = installed;
+                        }
                         cx.notify();
                     });
                     return;
@@ -3595,26 +3658,35 @@ impl StoreRoot {
                 // a step that hands over to the next has settled nothing;
                 // a cancel that lost the race to the last step changed
                 // nothing, and that step's build is the one deployed
-                if cancelled || !succeeded || chain.is_none() {
+                let settles = job_settles(&StepEnd {
+                    label: &label,
+                    cancelled,
+                    succeeded,
+                    continues: chain.is_some(),
+                    check_failed: chain_failed.is_some(),
+                    done_anyway,
+                });
+                if let Some(finished) = settles {
                     let publisher = this.deploying_from.remove(&app_id);
-                    // an update flatpak reported as failed never counts
-                    // here: with two publishers of one id, "nothing
-                    // newer" may be the other one's answer
-                    let finished = (succeeded && chain.is_none() && chain_failed.is_none())
-                        || (done_anyway && label == "Remove");
                     if settle_installed_from(
                         &mut this.continuity.installed_from,
                         &app_id,
                         &label,
                         finished,
-                        installed.contains_key(&app_id),
+                        orchard_build_left(&installed, &app_id),
                         publisher,
                     ) {
                         save_continuity(&this.continuity);
                     }
                 }
+                let lost_race = cancelled && succeeded && chain.is_none() && chain_failed.is_none();
                 if cancelled && removed {
                     this.fail(format!("Update cancelled partway. {REMOVED}"));
+                } else if lost_race {
+                    // the last step finished before the cancel reached it
+                    this.note(format!("{label} had already finished, so there was nothing to cancel."));
+                    this.error = None;
+                    this.error_at = None;
                 } else if cancelled {
                     // the receipt, not a failure: the interrupt was
                     // asked for
@@ -10680,7 +10752,9 @@ mod tests {
             true,
             None
         ));
-        assert!(settle_installed_from(
+        // ...unless a build from Orchard's side is still deployed
+        // beside it (a reviewed system-wide install, say)
+        assert!(!settle_installed_from(
             &mut record,
             "app",
             "Install",
@@ -10688,7 +10762,60 @@ mod tests {
             true,
             None
         ));
+        assert_eq!(record, pinned());
+        assert!(settle_installed_from(
+            &mut record,
+            "app",
+            "Install",
+            true,
+            false,
+            None
+        ));
         assert!(record.is_empty());
+    }
+
+    /// Issue #40: which job ends settle the record, and as what.
+    #[test]
+    fn a_job_settles_the_record_only_at_its_end() {
+        let end = |label, cancelled, succeeded, continues, check_failed, done_anyway| {
+            job_settles(&StepEnd {
+                label,
+                cancelled,
+                succeeded,
+                continues,
+                check_failed,
+                done_anyway,
+            })
+        };
+        // label, cancelled, succeeded, continues, check failed, done anyway
+        let cases = [
+            // a runtime step handing over to the app install
+            (end("Runtime", false, true, true, false, false), None),
+            // the last step did its work
+            (end("Update", false, true, false, false, false), Some(true)),
+            // a cancel after a step succeeded stops the chain
+            (end("Runtime", true, true, true, false, false), Some(false)),
+            // a cancel that lost the race to the last step
+            (end("Update", true, true, false, false, false), Some(true)),
+            // the check before the next step refused it
+            (end("Runtime", false, true, false, true, false), Some(false)),
+            // a failed step, even one whose update looks done
+            (
+                end("Update", false, false, false, false, false),
+                Some(false),
+            ),
+            (end("Update", false, false, false, false, true), Some(false)),
+            // a removal flatpak called failed, with the app gone
+            (end("Remove", false, false, false, false, true), Some(true)),
+            // a cancelled step that failed
+            (
+                end("Install", true, false, false, false, false),
+                Some(false),
+            ),
+        ];
+        for (index, (got, want)) in cases.into_iter().enumerate() {
+            assert_eq!(got, want, "case {index}");
+        }
     }
 
     #[test]
