@@ -109,6 +109,10 @@ jobs:
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch head
+        with:
+          # the publisher's own pinned toolchain (rust-toolchain.toml at
+          # this tag; CI checks the two agree), never whatever is newest
+          toolchain: 1.100.1
 
       - name: Build orchard-publish (pinned Orchard ref)
         run: |
@@ -201,6 +205,10 @@ jobs:
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch head
+        with:
+          # the publisher's own pinned toolchain (rust-toolchain.toml at
+          # this tag; CI checks the two agree), never whatever is newest
+          toolchain: 1.100.1
 
       - name: Build orchard-publish (pinned Orchard ref)
         run: |

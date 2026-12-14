@@ -22,6 +22,15 @@ jobs:
       # unlabeled; see AGENTS.md), and rust-toolchain.toml the one that
       # names the toolchain and its components. No cache yet; the
       # toolchain and registry download each run.
+      # the reusable workflow builds the publisher for callers on its
+      # own runners: same toolchain as rust-toolchain.toml, or a caller
+      # builds with a compiler this tag was never tested on
+      - name: Toolchain pins agree
+        run: |
+          want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          got=$(sed -n 's/^ *toolchain: \(.*\)$/\1/p' .github/workflows/orchard-publish.yml | sort -u)
+          [ "$got" = "$want" ] || { echo "orchard-publish.yml installs '$got', rust-toolchain.toml says '$want'" >&2; exit 1; }
+
       - name: Format
         run: ./scripts/build.sh fmt --all --check
 
