@@ -1150,18 +1150,20 @@ fn upstream_url(document: &CatalogFile, needle: &str) -> Option<String> {
 /// the upstream registry's own status reaches the client as itself
 /// (with its Retry-After and a reason body), transport and token-dance
 /// failures are a 502 that says which.
+/// Where a `/v2` request goes: the upstream of whichever served
+/// architecture's catalog names that path (issue #47: never just the
+/// host's own architecture).
+fn proxy_upstream(document: &dyn CatalogDocument, needle: &str) -> Option<String> {
+    SERVED_ARCHES
+        .iter()
+        .find_map(|arch| upstream_url(&document.document_for(&format!("linux-{arch}")), needle))
+}
+
 async fn v2_proxy(
     State(state): State<ServerState>,
     AxumPath(rest): AxumPath<String>,
 ) -> axum::response::Response {
-    let needle = format!("/v2/{rest}");
-    let upstream = SERVED_ARCHES.iter().find_map(|arch| {
-        upstream_url(
-            &state.document.document_for(&format!("linux-{arch}")),
-            &needle,
-        )
-    });
-    let Some(url) = upstream else {
+    let Some(url) = proxy_upstream(state.document.as_ref(), &format!("/v2/{rest}")) else {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     };
     // every proxied request holds a thread and an upstream connection
@@ -2056,13 +2058,17 @@ mod tests {
         assert_eq!(offers("?architecture=amd64"), std::slice::from_ref(&x86));
         assert_eq!(offers(""), [arm, x86]);
 
-        // the proxy finds both architectures' files
+        // the proxy route finds both architectures' files, whatever
+        // machine this runs on, and nothing else
         for arch in SERVED_ARCHES {
             let path = format!("/v2/hello/manifests/sha256:{arch}");
-            let document = TwoArches.document_for(&format!("linux-{arch}"));
-            assert!(upstream_url(&document, &path).is_some());
+            assert_eq!(
+                proxy_upstream(&TwoArches, &path).as_deref(),
+                Some(format!("https://registry.example{path}").as_str()),
+                "{arch}"
+            );
         }
-        assert!(upstream_url(&TwoArches.document(), "/v2/hello/manifests/sha256:other").is_none());
+        assert!(proxy_upstream(&TwoArches, "/v2/hello/manifests/sha256:other").is_none());
         server.abort();
     }
 

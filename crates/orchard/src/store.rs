@@ -10610,10 +10610,12 @@ mod tests {
             metadata: metadata.map(str::to_string),
             ..reviewed_app("com.x.A", "", "")
         };
-        let mut incoming = vec![row("k", "d1", None), row("other", "d1", None)];
+        // the twin comes first: a rule keyed by app id alone would hand
+        // it the other publisher's permissions
+        let mut incoming = vec![row("other", "d1", None), row("k", "d1", None)];
         carry_metadata(vec![row("k", "d1", Some("v1"))], &mut incoming);
-        assert_eq!(incoming[0].metadata.as_deref(), Some("v1"));
-        assert_eq!(incoming[1].metadata, None);
+        assert_eq!(incoming[0].metadata, None);
+        assert_eq!(incoming[1].metadata.as_deref(), Some("v1"));
         // a new release, a new digest: read afresh
         let mut incoming = vec![row("k", "d2", None)];
         carry_metadata(vec![row("k", "d1", Some("v1"))], &mut incoming);
