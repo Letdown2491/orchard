@@ -255,6 +255,14 @@ enum Confirm {
         app_id: String,
         publisher: Option<String>,
     },
+    /// Replace a build installed from another source (`origin`, the
+    /// flatpak remote it came from) with this publisher's: never an
+    /// Update, always its own confirm.
+    Replace {
+        app_id: String,
+        publisher: Option<String>,
+        origin: String,
+    },
     /// Uninstall an installed app, at its deployed branch.
     Remove {
         app_id: String,
@@ -281,6 +289,9 @@ pub struct InstalledInfo {
     /// True when the deploy lives in the user installation rather than
     /// the system one. Publisher-channel apps install user-scope.
     pub user_scope: bool,
+    /// The flatpak remote the deploy came from: which source may update
+    /// it (see [`same_source`]).
+    pub origin: Option<String>,
 }
 
 pub struct StoreRoot {
@@ -989,6 +1000,40 @@ impl StoreRoot {
     /// True when any deployment of the app id exists.
     fn is_installed(&self, app_id: &str) -> bool {
         self.installed.contains_key(app_id)
+    }
+
+    /// Whether `app`'s row is the installed build's own source.
+    fn row_is_source(&self, app: &StoreApp) -> bool {
+        self.deployment(&app.app_id, app.branch.as_deref())
+            .is_some_and(|info| same_source(app, info, self.installed_from(&app.app_id).is_some()))
+    }
+
+    /// Whether `app`'s row offers an Update: it is the installed build's
+    /// source, and has a newer version on the same branch.
+    fn update_offered(&self, app: &StoreApp) -> bool {
+        self.row_is_source(app)
+            && self
+                .deployment(&app.app_id, app.branch.as_deref())
+                .is_some_and(|info| update_available(app, info))
+    }
+
+    /// The remote a publisher row's build would push out: the installed
+    /// build came from another source, so the row offers Replace, not
+    /// Update.
+    fn replace_offered(&self, app: &StoreApp) -> Option<String> {
+        if app.source != Source::Publisher || self.row_is_source(app) {
+            return None;
+        }
+        // publisher builds install in the user scope: a system-wide
+        // build stays, and the user removes it first to switch
+        let info = self
+            .deployment(&app.app_id, app.branch.as_deref())
+            .filter(|info| info.user_scope)?;
+        Some(
+            info.origin
+                .clone()
+                .unwrap_or_else(|| "another source".to_string()),
+        )
     }
 
     /// The deployment an action aims at: the branch's own, else the
@@ -2446,7 +2491,7 @@ impl StoreRoot {
                 self.run_job(cmd, &app.app_id, "Install", &channel.remote, cx);
             }
             Source::Publisher => {
-                self.verify_then_install(app, false, cx);
+                self.verify_then_install(app, false, false, cx);
             }
         }
         cx.notify();
@@ -2457,7 +2502,9 @@ impl StoreRoot {
     /// against the newest release's digest, because the deployed ref
     /// is an immutable digest pin only a fresh verify-and-install can
     /// move. Detection is version-based either way.
-    fn update(&mut self, app_id: &str, cx: &mut Context<Self>) {
+    /// `replace` is the Replace confirm's yes: only it may take over a
+    /// build another source installed.
+    fn update(&mut self, app_id: &str, replace: bool, cx: &mut Context<Self>) {
         self.disarm_confirms();
         if self.jobs.contains_key(app_id) || self.refuse_if_busy() {
             return;
@@ -2474,6 +2521,13 @@ impl StoreRoot {
         else {
             return;
         };
+        if !replace && !self.row_is_source(&app) {
+            self.fail(format!(
+                "{} is installed from another source, so this listing can't update it. Nothing was changed.",
+                app.name
+            ));
+            return;
+        }
         match app.source {
             Source::Reviewed => {
                 self.jobs
@@ -2486,7 +2540,7 @@ impl StoreRoot {
                 );
                 self.run_job(cmd, &app.app_id, "Update", &channel.remote, cx);
             }
-            Source::Publisher => self.verify_then_install(app, true, cx),
+            Source::Publisher => self.verify_then_install(app, true, replace, cx),
         }
         cx.notify();
     }
@@ -2494,7 +2548,15 @@ impl StoreRoot {
     /// Publisher channel: verify the registry manifest against the pinned
     /// digest, then hand flatpak the image location. The install refuses to
     /// start on digest mismatch.
-    fn verify_then_install(&mut self, app: StoreApp, updating: bool, cx: &mut Context<Self>) {
+    /// `replace` takes over a build another source installed: it always
+    /// installs from Orchard's side, never updates from the old origin.
+    fn verify_then_install(
+        &mut self,
+        app: StoreApp,
+        updating: bool,
+        replace: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(location_text) = app.location.clone() else {
             return;
         };
@@ -2631,7 +2693,7 @@ impl StoreRoot {
             // The remote serves by ref, not by digest: it must offer the
             // very image just verified, or nothing happens. An app that
             // came from another remote is switched over with a reinstall.
-            let mut switch_origin = false;
+            let mut switch_origin = replace && remote_install;
             if old_flatpak && let Ok(report) = &report {
                 let ref_ = report.flatpak_ref.clone().unwrap_or_default();
                 let digest = report.digest.clone();
@@ -2658,8 +2720,8 @@ impl StoreRoot {
                     });
                     return;
                 }
-                switch_origin =
-                    origin.is_some_and(|origin| origin != orchard_flatpak::REMOTE_NAME);
+                switch_origin = switch_origin
+                    || origin.is_some_and(|origin| origin != orchard_flatpak::REMOTE_NAME);
             }
             let remote_install = remote_install || old_flatpak;
 
@@ -3068,7 +3130,9 @@ impl StoreRoot {
                                     cx,
                                 );
                             }
-                            _ if updating && !is_bundle => {
+                            // a replaced bundle goes the same way: the
+                            // old source's build comes down first
+                            _ if updating && (!is_bundle || replace) => {
                                 this.run_job_chained(
                                     orchard_flatpak::uninstall(
                                         orchard_flatpak::Scope::User,
@@ -4232,9 +4296,7 @@ impl StoreRoot {
                 let is_selected = selected == Some(app.app_id.as_str())
                     && self.selected_publisher.as_deref() == app.publisher.as_deref();
                 let is_installed = self.is_installed(&app.app_id);
-                let outdated = self
-                    .deployment(&app.app_id, app.branch.as_deref())
-                    .is_some_and(|info| update_available(app, info));
+                let outdated = self.update_offered(app);
                 let job = self
                     .jobs
                     .get(&app.app_id)
@@ -4834,10 +4896,27 @@ impl StoreRoot {
                                 }))
                                 .into_any_element(),
                         );
-                        if self
-                            .deployment(&app_id, app.branch.as_deref())
-                            .is_some_and(|info| update_available(&app, info))
-                        {
+                        if let Some(origin) = self.replace_offered(&app) {
+                            let replace_id = app_id.clone();
+                            let replace_publisher = app.publisher.clone();
+                            buttons.push(
+                                button(
+                                    "btn-replace",
+                                    Some("icons/update.svg"),
+                                    "Replace",
+                                    Tone::Warn,
+                                )
+                                .on_click(cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                                    this.confirm = Some(Confirm::Replace {
+                                        app_id: replace_id.clone(),
+                                        publisher: replace_publisher.clone(),
+                                        origin: origin.clone(),
+                                    });
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                            );
+                        } else if self.update_offered(&app) {
                             let update_id = app_id.clone();
                             let update_publisher = app.publisher.clone();
                             buttons.push(
@@ -7256,7 +7335,10 @@ impl StoreRoot {
             Confirm::Install {
                 app_id, publisher, ..
             }
-            | Confirm::Update { app_id, publisher } => (app_id.clone(), publisher.clone()),
+            | Confirm::Update { app_id, publisher }
+            | Confirm::Replace {
+                app_id, publisher, ..
+            } => (app_id.clone(), publisher.clone()),
             Confirm::Remove { app_id, .. } => (app_id.clone(), None),
             _ => (String::new(), None),
         };
@@ -7331,7 +7413,25 @@ impl StoreRoot {
                 "Cancel",
                 "Install",
                 Tone::Accent,
-            ),            Confirm::Update { app_id, publisher } => {
+            ),
+            Confirm::Replace { origin, .. } => {
+                let source = self.channel_for(Some(origin)).title;
+                let by = signer.clone().unwrap_or_else(|| "this publisher".to_string());
+                let what = version
+                    .clone()
+                    .map(|v| format!("version {v}"))
+                    .unwrap_or_else(|| "the catalog release".to_string());
+                (
+                    format!("Replace {}?", name),
+                    format!(
+                        "{name} is installed from {source}. Replacing it removes that build and installs {what} from {by} in its place, and later updates come from {by}, not {source}."
+                    ),
+                    "Cancel",
+                    "Replace",
+                    Tone::Warn,
+                )
+            }
+            Confirm::Update { app_id, publisher } => {
                 // the row badges are gone, so the modal is where a
                 // launch from the list still names a key change. A
                 // signed handover is not a warning: the successor key
@@ -7551,7 +7651,13 @@ impl StoreRoot {
             }
             Confirm::Update { app_id, publisher } => {
                 self.selected_publisher = publisher;
-                self.update(&app_id, cx);
+                self.update(&app_id, false, cx);
+            }
+            Confirm::Replace {
+                app_id, publisher, ..
+            } => {
+                self.selected_publisher = publisher;
+                self.update(&app_id, true, cx);
             }
             Confirm::Remove { app_id, branch } => self.uninstall(&app_id, branch.as_deref(), cx),
             Confirm::Cancel { job_key } => self.cancel_job(&job_key, cx),
@@ -10166,7 +10272,10 @@ fn list_installed() -> Option<HashMap<String, Vec<InstalledInfo>>> {
             .next()
             .map(|f| f.trim().to_string())
             .filter(|branch| !branch.is_empty() && branch != "-");
-        let _origin = fields.next().map(|f| f.trim().to_string());
+        let origin = fields
+            .next()
+            .map(|f| f.trim().to_string())
+            .filter(|origin| !origin.is_empty());
         // the installation column: "user" or "system"
         let user_scope = fields.next().is_some_and(|f| f.trim() == "user");
         map.entry(app_id).or_default().push(InstalledInfo {
@@ -10175,6 +10284,7 @@ fn list_installed() -> Option<HashMap<String, Vec<InstalledInfo>>> {
             size: None,
             metadata: None,
             user_scope,
+            origin,
         });
     }
     // size and metadata read flatpak per deploy: cheap enough at
@@ -10304,6 +10414,24 @@ fn handover_from_known_key(
 /// `handed_over_from`, so the fact needs no event replay.
 fn handover_authorized(app: &StoreApp, from: &str) -> bool {
     app.handed_over_from.iter().any(|key| key == from)
+}
+
+/// Whether the row `app` is where `info`'s build came from, so its
+/// Update may replace it: a reviewed row's own remote, or for a
+/// publisher row a build Orchard deployed (the `orchard` remote, or
+/// the `-origin` remote flatpak makes for an image or bundle that
+/// Orchard installed and recorded). A build from anywhere else,
+/// Flathub above all, only changes hands through [`Confirm::Replace`].
+fn same_source(app: &StoreApp, info: &InstalledInfo, recorded: bool) -> bool {
+    let Some(origin) = info.origin.as_deref() else {
+        return false;
+    };
+    match app.source {
+        Source::Reviewed => origin == app.remote.as_deref().unwrap_or(FLATHUB_REMOTE),
+        Source::Publisher => {
+            origin == orchard_flatpak::REMOTE_NAME || (recorded && origin.ends_with("-origin"))
+        }
+    }
 }
 
 /// Update-available detection for one app: the deployed branch must
@@ -10606,6 +10734,43 @@ mod tests {
             },
             remote,
         )
+    }
+
+    /// A row updates only the build it is the source of: a Flathub
+    /// install is never a publisher row's to update, whatever versions
+    /// the two claim.
+    #[test]
+    fn a_row_updates_only_its_own_source() {
+        let deployed = |origin: &str| InstalledInfo {
+            version: Some("1.0".into()),
+            branch: Some("stable".into()),
+            size: None,
+            metadata: None,
+            user_scope: true,
+            origin: Some(origin.into()),
+        };
+        let flathub_row = reviewed_app("com.x.A", "", FLATHUB_REMOTE);
+        let park_row = reviewed_app("com.x.A", "", "flatpark");
+        let mut publisher_row = reviewed_app("com.x.A", "", "");
+        publisher_row.source = Source::Publisher;
+        publisher_row.remote = None;
+        publisher_row.publisher = Some("a".repeat(64));
+
+        assert!(same_source(&flathub_row, &deployed("flathub"), false));
+        assert!(!same_source(&park_row, &deployed("flathub"), false));
+        assert!(!same_source(&flathub_row, &deployed("flatpark"), true));
+        // a publisher row: Orchard's remote, or a recorded image or bundle
+        assert!(same_source(&publisher_row, &deployed("orchard"), false));
+        assert!(same_source(&publisher_row, &deployed("a-origin"), true));
+        assert!(!same_source(&publisher_row, &deployed("a-origin"), false));
+        // never Flathub's, even with a record left over
+        assert!(!same_source(&publisher_row, &deployed("flathub"), true));
+        assert!(!same_source(&publisher_row, &deployed("flathub"), false));
+        let unknown = InstalledInfo {
+            origin: None,
+            ..deployed("x")
+        };
+        assert!(!same_source(&publisher_row, &unknown, true));
     }
 
     #[test]
