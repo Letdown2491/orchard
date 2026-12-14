@@ -2,18 +2,33 @@
 
 ## v0.6.0 (unreleased)
 
+A new interface toolkit, installs on older flatpak, and a round of safety fixes across the app, the catalog service and the publisher.
+
+**Publishers: what to do.**
+
+- **Calling the reusable workflow:** move both `uses: ...orchard-publish.yml` and `orchard-ref` to `v0.6.0`.
+- **`key-file` is read against the manifest's folder only (issue #39).** 0.5.x still used a path that only worked from where you ran the publisher, with a warning. That fallback is gone, as announced: make the path relative to the manifest, or set `ORCHARD_NSEC`.
+- **The publisher now refuses a manifest readers would drop.** `app.id` must be a valid flatpak app id, and `homepage`, `icon` and `screenshots` must be http(s) addresses (`repository` may also be `nostr://`). Before, such a listing published and then showed up nowhere or lost its links.
+- **`--prove` needs exactly `https://github.com/<owner>/<repo>`.** A longer link never earned the check mark in the app, and now fails up front.
+- **`oci:` asset locations are ignored.** They name a path on the reader's machine. Publish to a registry or an https URL.
+
 - **Orchard runs on GPUI 0.3.0 (issue #41).** The interface toolkit moves forward a year, with a new renderer that draws on your graphics card. The flatpak now asks for GPU access (`devices=dri`), so the update lists one new permission.
-- **Apps install on flatpak older than 1.17 (issue #43).** Those versions, such as Ubuntu 26.04's 1.16, can't install from an image file, so Orchard now installs through its own built-in remote there. It first checks that the remote offers exactly the version the publisher signed, and changes nothing if it doesn't.
+- **Apps install on flatpak older than 1.17 (issue #43).** Those versions, such as Ubuntu 26.04's 1.16, can't install from an image file, so Orchard now installs through its own built-in remote there. Right before installing, it checks that the remote is its own and offers exactly the version the publisher signed, and changes nothing if not.
+- **The built-in `orchard` remote is on only while Orchard runs.** Orchard turns it on at start, pointed at its own service, and off when it quits, so `flatpak update` and GNOME Software only use it while Orchard is open. If you added a remote called `orchard` yourself for a hosted index, Orchard takes the name back; add yours under another name, such as `orchard-rocks`.
+- **Update only replaces a build from the same source.** An app installed from Flathub or another remote is no longer offered as an update by a publisher's listing. Switching an app to a publisher's build is its own action, Replace, whose confirmation says which source it replaces.
 - **Fixed: `flatpak update` could miss a new release for a while.** The remote didn't tell flatpak to check for changes, so it kept using an old copy of the app list and said "Nothing to do". This affects the built-in remote and apps.orchard.rocks.
-- **Fixed: apps.orchard.rocks offered ARM computers the Intel version of every app (issue #47).** Each architecture is now listed with its own builds, so `flatpak install` from the hosted remote can work on aarch64.
+- **Fixed: apps.orchard.rocks offered ARM computers the Intel version of every app (issue #47).** Each architecture is now listed with its own builds, so `flatpak install` from the hosted remote can work on aarch64. Builds from before architecture tags are offered to x86_64 only.
 - **Publishing: registry sign-in follows the same rules as the app (issue #27).** The publisher had its own copy of that code, with fewer checks. Your registry password now only goes to an https address, to your own machine, or to a registry you chose to reach over plain http.
 - **Fixed: a failed update could hide a change of publisher (issue #40).** Orchard noted the new publisher before the update ran, so if it failed or was cancelled, the "New publisher key" notice didn't show again. The note is now made only once the update is in place.
-- **Publishing: `key-file` is read against the manifest's folder only (issue #39).** 0.5.x still used a path that only worked from where you ran the publisher, with a warning. That fallback is gone, as announced: make the path relative to the manifest, or set `ORCHARD_NSEC`.
-- **Fixed: the relay field in Settings ignored its selection (issue #28).** After Ctrl+A, Backspace deleted one character instead of the whole address. The search box, the review draft and the relay field now share one editor.
-- **Safer handling of what publishers send.** Links in listings must now be ordinary web addresses, and images only download from public addresses, up to 16 MiB each. The repository check mark only appears for a plain owner and repository address, and the web pages now tell browsers not to run scripts. A git repository on Nostr links to its gitworkshop.dev page.
-- **Fixed: the update confirmation could show the wrong permissions.** When the new version's permissions weren't known yet, it could show the installed version's instead. It now shows the update's own, or says they aren't known yet.
+- **Fixed: the relay field in Settings ignored its selection (issue #28).** After Ctrl+A, Backspace deleted one character instead of the whole address. The search box, the review draft and the relay field now share one editor, which can no longer crash on accented or emoji text, and the review draft gained copy, cut and paste. A draft stays with the app it was written for.
+- **Safer handling of what publishers send.** Links in listings must now be ordinary web addresses, and images and registry checks only reach public addresses; images are capped at 16 MiB, and one too large isn't fetched again each launch. The repository check mark only appears for a plain owner and repository address, and the web pages tell browsers not to run scripts. A git repository on Nostr links to its gitworkshop.dev page.
+- **Fixed: permissions could come from the wrong build.** The app page and the update confirmation now both show the permissions of the build about to be installed. When those aren't known yet, the page shows the installed version's under a heading that says so.
 - **Fixed: "Publisher migrated" is shown only for a real handover.** A key's statement now counts only for the app it names, and only from a key you had already seen for that app.
+- **Fixed: review contact lists are checked.** Follow lists and profiles that fail their signature check are ignored.
 - **Fixed: one wrongly dated event could stop the catalog updating.** Events dated well into the future are now ignored.
+- **Faster catalog service (issue #30).** The catalog is built once per change instead of once or twice per request.
+- **Clearer messages.** A cancel that arrives after the job finished says so, a failed step after an uninstall says the app was removed, and a flatpak that stops answering is given up on instead of stalling the app.
+- **Release builds are pinned.** CI pulls its build images by digest and installs a checksum-pinned rustup, the reusable workflow builds the publisher with the pinned compiler, tests run on ARM too, and the licence notices name the patched forks that ship.
 
 ## v0.5.6 (2026-12-13)
 
