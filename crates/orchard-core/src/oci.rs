@@ -625,6 +625,40 @@ fn registry_base(registry: &str, scheme: Option<&str>) -> String {
     format!("{scheme}://{registry}")
 }
 
+/// An HTTP status a fetch ended on, kept as a value so a caller can
+/// tell a refusal from a digest mismatch without reading the message.
+#[derive(Debug)]
+struct FetchStatus {
+    url: String,
+    code: u16,
+}
+
+impl std::fmt::Display for FetchStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GET {}: status code {}", self.url, self.code)
+    }
+}
+
+impl std::error::Error for FetchStatus {}
+
+/// The status when a fetch failed because the server wouldn't serve it
+/// to us: 401, 403 or 404 (registries answer any of them for a private
+/// repository), from the content itself or the token endpoint. None
+/// for everything else: a mismatch, a timeout, a server error.
+pub fn refused_status(err: &anyhow::Error) -> Option<u16> {
+    err.chain()
+        .find_map(|cause| {
+            cause
+                .downcast_ref::<FetchStatus>()
+                .map(|status| status.code)
+                .or_else(|| match cause.downcast_ref::<ureq::Error>() {
+                    Some(ureq::Error::Status(code, _)) => Some(*code),
+                    _ => None,
+                })
+        })
+        .filter(|code| matches!(code, 401 | 403 | 404))
+}
+
 /// A registry fetcher that speaks the standard token challenge. A 401
 /// whose `WWW-Authenticate` advertises `Bearer realm="..."` is an
 /// invitation to fetch a (possibly anonymous) token and retry; ghcr,
@@ -672,11 +706,16 @@ impl<'a> RegistryFetch<'a> {
                     )?);
                     return self
                         .send(url, self.token.as_deref())
-                        .map_err(|err| anyhow!("GET {url} after token: {err}"));
+                        .map_err(|err| match err {
+                            ureq::Error::Status(code, _) => {
+                                status_error(url, code).context(format!("GET {url} after token"))
+                            }
+                            ureq::Error::Transport(t) => anyhow!("GET {url} after token: {t}"),
+                        });
                 }
-                Err(anyhow!("GET {url}: status code 401"))
+                Err(status_error(url, 401))
             }
-            Err(ureq::Error::Status(code, _)) => Err(anyhow!("GET {url}: status code {code}")),
+            Err(ureq::Error::Status(code, _)) => Err(status_error(url, code)),
             Ok(response) => Ok(response),
         }
     }
@@ -695,6 +734,13 @@ impl<'a> RegistryFetch<'a> {
         }
         request.call()
     }
+}
+
+fn status_error(url: &str, code: u16) -> anyhow::Error {
+    anyhow::Error::new(FetchStatus {
+        url: url.to_string(),
+        code,
+    })
 }
 
 fn read_body(reader: impl std::io::Read, url: &str) -> Result<Vec<u8>> {

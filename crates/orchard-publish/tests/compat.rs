@@ -509,6 +509,172 @@ fn explicit_http_registries_keep_working() {
     }
 }
 
+/// How the fake registry treats a pull without credentials.
+#[derive(Clone, Copy, PartialEq)]
+enum Anonymous {
+    /// ghcr.io's first push: no token for anyone but the owner.
+    Refused,
+    Allowed,
+    /// Serves anonymous pulls a different manifest.
+    Tampered,
+    /// The registry is having a bad day.
+    Broken,
+}
+
+/// A registry that takes a push with credentials, in a thread that
+/// lives as long as the test process.
+fn registry(anonymous: Anonymous) -> String {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let host = address.clone();
+    std::thread::spawn(move || {
+        let mut store: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut words = line.split_whitespace();
+            let method = words.next().unwrap_or_default().to_string();
+            let target = words.next().unwrap_or_default().to_string();
+            let (mut length, mut auth) = (0usize, String::new());
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                let Some((name, value)) = header.trim().split_once(':') else {
+                    break;
+                };
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap(),
+                    "authorization" => auth = value.trim().to_string(),
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+
+            let challenge = format!(
+                "WWW-Authenticate: Bearer realm=\"http://{host}/token\",service=\"test\"\r\n"
+            );
+            let name = target.rsplit('/').next().unwrap_or_default().to_string();
+            let (status, extra, reply) = if target.starts_with("/token") {
+                if auth.starts_with("Basic ") {
+                    (200, String::new(), br#"{"token":"owner"}"#.to_vec())
+                } else if anonymous == Anonymous::Refused {
+                    (403, String::new(), Vec::new())
+                } else {
+                    (200, String::new(), br#"{"token":"anyone"}"#.to_vec())
+                }
+            } else if !auth.starts_with("Bearer ") {
+                (401, challenge, Vec::new())
+            } else if method == "POST" {
+                (202, "Location: /upload/1\r\n".to_string(), Vec::new())
+            } else if method == "PUT" {
+                store.insert(format!("sha256:{}", orchard_hash(&body)), body);
+                (201, String::new(), Vec::new())
+            } else if auth == "Bearer anyone" && anonymous == Anonymous::Broken {
+                (500, String::new(), Vec::new())
+            } else {
+                match store.get(&name) {
+                    Some(bytes) => {
+                        let mut bytes = bytes.clone();
+                        if auth == "Bearer anyone" && anonymous == Anonymous::Tampered {
+                            bytes.push(b' ');
+                        }
+                        (200, String::new(), bytes)
+                    }
+                    None => (404, String::new(), Vec::new()),
+                }
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                reply.len()
+            );
+            if method != "HEAD" {
+                let _ = stream.write_all(&reply);
+            }
+        }
+    });
+    format!("{address}/owner/app")
+}
+
+fn orchard_hash(bytes: &[u8]) -> String {
+    orchard_core::oci_asset::hash_hex(&orchard_core::oci::sha256_digest(bytes))
+        .unwrap()
+        .to_string()
+}
+
+fn upload(project: &Project, registry: &str) -> Output {
+    project
+        .command(&["--registry", registry, "--upload-only", "--out", "out"])
+        .env("ORCHARD_REGISTRY_USER", "owner")
+        .env("ORCHARD_REGISTRY_PASSWORD", "secret")
+        .output()
+        .unwrap()
+}
+
+/// A first push to ghcr.io lands in a private package: the upload
+/// stands and records its URLs, and signing waits until it's public.
+#[test]
+fn a_private_first_push_uploads_but_never_signs() {
+    let project = Project::new("private", "", "");
+    let output = upload(&project, &registry(Anonymous::Refused));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("not publicly readable yet"), "{stderr}");
+
+    let path = project.asset_json("linux-x86_64");
+    let asset: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(
+        asset["url"]
+            .as_str()
+            .unwrap()
+            .contains("/manifests/sha256:")
+    );
+    for component in asset["components"].as_array().unwrap() {
+        assert!(
+            component["url"]
+                .as_str()
+                .unwrap()
+                .contains("/blobs/sha256:")
+        );
+    }
+
+    let output = project
+        .command(&[
+            "--asset",
+            path.to_str().unwrap(),
+            "--relays",
+            "ws://127.0.0.1:1",
+        ])
+        .env("ORCHARD_NSEC", KEY_A)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("make the package public"), "{stderr}");
+    assert!(output.stdout.is_empty(), "nothing may be signed");
+}
+
+/// Only a refusal is forgiven: a public upload passes quietly, and
+/// changed bytes or a failing registry still stop it.
+#[test]
+fn an_upload_still_fails_on_anything_but_a_refusal() {
+    for (anonymous, passes) in [
+        (Anonymous::Allowed, true),
+        (Anonymous::Tampered, false),
+        (Anonymous::Broken, false),
+    ] {
+        let project = Project::new(&format!("upload-{}", anonymous as u8), "", "");
+        let output = upload(&project, &registry(anonymous));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), passes, "{stderr}");
+        assert!(!stderr.contains("not publicly readable"), "{stderr}");
+    }
+}
+
 /// Names declared directly under `section:` in the reusable workflow,
 /// each with whether it is required.
 fn workflow_names(workflow: &str, section: &str) -> BTreeMap<String, bool> {

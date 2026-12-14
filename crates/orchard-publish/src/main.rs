@@ -216,12 +216,29 @@ fn run() -> Result<()> {
         let location = orchard_core::oci::Location::parse(url)?;
         let components = asset.blob_assets()?;
         if !args.skip_relays {
-            let report = orchard_core::oci::verify_with_assets(
+            // the pull a client would make, without credentials
+            match orchard_core::oci::verify_with_assets(
                 &location,
                 Some(&format!("sha256:{}", asset.sha256)),
                 Some(&components),
-            )?;
-            prepared::validate_report(asset, &report)?;
+            ) {
+                Ok(report) => prepared::validate_report(asset, &report)?,
+                Err(err) => match orchard_core::oci::refused_status(&err) {
+                    // ghcr.io creates packages private, so a first push
+                    // always lands here. The push already read the
+                    // manifest back and checked its digest; nothing is
+                    // announced until a signing run, which stays strict.
+                    Some(status) if args.upload_only => eprintln!(
+                        "warning: {url} is uploaded but not publicly readable yet (status {status}); make the package public before signing the release"
+                    ),
+                    Some(_) => {
+                        return Err(err.context(format!(
+                            "{url} is not publicly readable, so nobody could install this release; make the package public and run this again"
+                        )));
+                    }
+                    None => return Err(err),
+                },
+            }
         }
     }
     if args.upload_only {

@@ -266,6 +266,8 @@ only those metadata files:
       --asset dist/com.example.App-linux-x86_64.asset.json \
       --asset dist/com.example.App-linux-aarch64.asset.json
 
+**The first push to ghcr.io:** GitHub creates new packages private. `--upload-only` still succeeds, with a warning, but the signing run refuses until anyone can pull the image, so a release nobody can install is never announced. After the first upload, open the package's settings on GitHub, change its visibility to public, then run the signing job (in CI, re-run the failed job). Later versions stay public.
+
 Without `--registry`, publication verifies the hosted manifest and config rather
 than requiring local layouts or manifest files. It checks the manifest hash,
 size and Flatpak app/architecture ref before signing the complete release.
