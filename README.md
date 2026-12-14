@@ -32,19 +32,9 @@ client, not a gatekeeper.
   handover shown as an authorized migration. Signed in, the review list
   opens on your circle: the people you follow first, everyone one click
   away.
-- **Nothing happens without a yes.** Install, update, and remove confirm
-  through a modal that repeats the release version, the publisher's
-  standing, and the permissions that matter; the job then reports
-  progress in the footer, and cancel interrupts flatpak cleanly.
-- **No central server.** Discovery is a rendezvous set of public relays;
-  binaries live on publisher registries; the client embeds a local index
-  shim so every Orchard app is a normal Flatpak-remote app, visible to
-  GNOME Software and Discover.
-- **Settings apply live.** Channel visibility, relay sets, update
-  cadence, and privacy toggles live on a settings page (the account
-  menu; a gear on the toolbar when signed out); edits persist to
-  `~/.config/orchard/settings.json` and take effect immediately, no
-  restart.
+- **Nothing happens without a yes.** Install, update, replace and remove confirm through a modal that repeats the release version, the publisher's standing, and the permissions that matter; the job then reports progress in the footer, and cancel interrupts flatpak cleanly. A listing only updates the build it installed: moving an app from Flathub or another remote to a publisher's build is its own Replace action.
+- **No central server.** Discovery is a rendezvous set of public relays; binaries live on publisher registries; the client embeds a local index shim so every Orchard app is a normal Flatpak-remote app, visible to GNOME Software and Discover while Orchard runs.
+- **Settings apply live.** The channel the store opens on, the catalog and profile relays, how often updates are checked, whether publisher images load, and the caches live on a settings page (the account menu; a gear on the toolbar when signed out); edits persist to `orchard/settings.json` under your config folder (`~/.var/app/rocks.orchard.Orchard/config/` for the flatpak) and take effect immediately, no restart.
 
 ## Status
 
@@ -54,8 +44,7 @@ signed OCI artifacts and native packages (deb, rpm, apk, Arch pkg),
 and the installed client updates through Orchard's own catalog. The
 full loop works end to end on real infrastructure:
 publish, discover, verify, install, update, review. Multi-arch (x86_64
-and aarch64) builds in CI. Not built yet: signed-lineage folding for
-multi-publisher listings.
+and aarch64) builds in CI. Next up: one owner per app id (issue #10) and NIP-46 signing in the publisher (issue #44).
 `DESIGN.md` is the architecture record; `PUBLISHING.md` is the publisher
 guide.
 

@@ -5,5 +5,5 @@ Comment=A permissionless Flatpak store
 Exec=orchard %u
 Icon=rocks.orchard.Orchard
 Terminal=false
-Categories=Utility;
+Categories=Network;PackageManager;
 MimeType=x-scheme-handler/orchard;

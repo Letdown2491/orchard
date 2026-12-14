@@ -7,7 +7,7 @@ id = "rocks.orchard.Orchard"
 name = "Orchard"
 summary = "A permissionless Flatpak store"
 description = "Install and update Flatpak apps without gatekeepers. Publishers sign their own releases as Nostr events; reviews are real events too, so trust comes from the people who use the app rather than from a curator. Orchard is published through Orchard, updates included."
-categories = ["Utility"]
+categories = ["System"]
 repository = "https://github.com/Letdown2491/orchard"
 icon = "https://raw.githubusercontent.com/Letdown2491/orchard/main/assets/orchard-512.png"
 

@@ -1,6 +1,6 @@
 # Orchard design
 
-**Status:** draft v0.5 · 2026-11-20
+**Status:** draft v0.6 · 2026-12-13
 
 **Pitch:** Orchard is a permissionless Flatpak store. Developers publish apps directly to
 their own OCI registries; Nostr carries discovery, identity, releases, and reviews; the
@@ -28,7 +28,8 @@ client, not a gatekeeper.**
 | Identity for publishing | NIP-46 remote signer; the client never sees a secret key, the signer's pubkey is the identity. The GUI's sign-in (reviews) works this way today; `orchard-publish` still signs with a key file or `ORCHARD_NSEC` until #44 (0.7.0) brings NIP-46 to the publisher |
 | Reviews | One per identity per app (kind 30065, parameterized replaceable); editing is republishing, the composer pre-fills an existing review |
 | App id ownership | Decided 2026-12-07 (issue #10), ships in 0.7.0. One owner per app id, proven from the id itself (repository proof for `io.github.<account>.*`, an app-id file on the domain for other ids), with first received as the fallback; non-owners are hidden. Rules in "App id ownership" under Trust without review |
-| Confirmations | One confirm modal for every consequential action (install, update, remove, job cancel, settings clears); no two-press arming, nothing configurable |
+| Confirmations | One confirm modal for every consequential action (install, update, replace, remove, job cancel, settings clears); no two-press arming, nothing configurable |
+| Update source | An update comes only from the source the installed build came from (its flatpak origin: Flathub or another remote for a reviewed row, `orchard` or the app's own `-origin` remote for a publisher row). Moving an app to another source is a separate Replace action with its own confirm, user scope only (0.6.0) |
 | Update checks | The launch check is unconditional (every session, whatever the setting says); the cadence only picks the repeats: Off, Hourly, Daily (default) |
 | Update affordance | No "Update available" badge: the Update button wears the amber itself, on rows and the app page; a publisher-key change is a banner on the page and a line in the confirm modal |
 | Update seam | Image updates are uninstall-then-install: flatpak 1.18.4 refuses `flatpak install` over an installed ref at any version (`--or-update` included) and the `oci:` flow's origin remote is transient, so `flatpak update` is blind. The running instance survives the uninstall (deleted deploys stay mapped) and user data is kept. Bundle artifacts (`.flatpak` over https) install with `--bundle` and update in place, no chain. Remote-installed apps (issue #7) retire the seam: `flatpak update` sees the registered remote and the summary carries the digests; the seam remains only for direct-path installs |
@@ -301,23 +302,21 @@ signed" into "operator attests", a model change dressed as a feature.
   (a running job's progress pill takes the slot), a bottom cushion under the last
   section, and Remove as a quiet danger button at the foot. Key changes surface as an
   amber banner. Risk buttons brighten their tint on hover; nothing inverts.
-- **Confirm modals:** one shape for install, update, remove, job cancel, and settings
-  clears. Enter confirms; Escape or the backdrop dismisses; the card repeats version,
+- **Confirm modals:** one shape for install, update, replace, remove, job cancel, and settings clears. Enter confirms; Escape or the backdrop dismisses; the card repeats version,
   publisher/proof state, and medium-and-high grants.
 - **Jobs:** the status bar's right side carries stage, percent, elapsed; the pill grows
-  a thin progress edge; cancel is a two-press arm on the pill (SIGINT, so flatpak
-  unwinds). An exit code is not the outcome: a job is believed only when a fresh
+  a thin progress edge; cancel on the pill opens the confirm modal, and confirming sends SIGINT, so flatpak unwinds. An exit code is not the outcome: a job is believed only when a fresh
   installation list agrees. Notes and errors hold ten seconds, then the bar goes quiet.
 - **Reviews:** section collapsed by default (header shows count and average); compose
   is a mode (`r` or the invitation): digits 1 to 5 rate, Enter posts, Escape leaves
   compose before it closes the page. An existing review pre-fills (caret at the end)
   and the invitation reads "Edit your review".
-- **Settings:** Sources, Relays (event and social sets, editable, reset to the
+- **Settings:** Catalog (the channel the store opens on), Relays (event and social sets, editable, reset to the
   rendezvous set; live health badges, live / quiet Nm / down retrying, fed by
   indexd's `GET /v1/relays` on the 30s cadence, with a "relays unreachable"
   footer warning when every tracked relay is disconnected), Updates cadence,
-  Privacy (remote images, cache clears). Settings
-  live in `~/.config/orchard/settings.json` behind a handle shared with indexd, so
+  Privacy (remote images), Cached data (image and event cache clears). Settings
+  live in `$XDG_CONFIG_HOME/orchard/settings.json` (inside the flatpak, `~/.var/app/rocks.orchard.Orchard/config/`) behind a handle shared with indexd, so
   edits persist atomically and apply live (relay edits within a second). Precedence:
   environment beats file beats defaults. Trust-relevant behavior is never configurable.
 

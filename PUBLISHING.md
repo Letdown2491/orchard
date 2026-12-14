@@ -566,7 +566,7 @@ wrong one:
   reusable workflow skips signing when the caller carries no
   MINISIGN_SECRET_KEY, since for a caller the key is optional and the
   Nostr events still pin the digests.
-- **Public key**: `release.yml`'s `notes` job attaches the committed `packaging/minisign.pub` to the release, once (several jobs uploading it at the same moment deleted it under each other, issue #48); a reusable-workflow caller must publish their public key themselves (it lives in their repo, which is fine: verifiers need it by some channel).
+- **Public key**: `release.yml`'s `pubkey` job attaches the committed `packaging/minisign.pub` to the release, once (several jobs uploading it at the same moment deleted it under each other, issue #48); a reusable-workflow caller must publish their public key themselves (it lives in their repo, which is fine: verifiers need it by some channel).
 
 Release notes are the changelog: release.yml's final `notes` job sets
 the release body from the tag's CHANGELOG section, once, after every
@@ -732,7 +732,7 @@ Four changes can need action from a publisher. Each says who it affects and what
 
 ## Upgrading to 0.6.0
 
-- **Callers of the reusable workflow** move both pins to `v0.6.0`.
+- **Callers of the reusable workflow** move both pins to `v0.6.0`. The workflow's `version` input is deprecated and ignored (the manifest's `[release].version`, or the tag through `ORCHARD_PUBLISH_VERSION`, sets the version); drop it from your caller when convenient, since passing it still works.
 - **`key-file` is read against the manifest's folder only.** The 0.5.x fallback to the working directory is gone, so a path that only worked from where you ran the publisher is now an error. Make it relative to the manifest, or set `ORCHARD_NSEC`.
 - **The manifest is checked the way readers check the listing.** `app.id` must be a valid flatpak app id, and `homepage`, `icon` and every `screenshots` entry must be http(s) web addresses; `repository` may also be a `nostr://` git repository. A manifest that fails stops before anything is built, pushed or signed, where 0.5.x published a listing that showed up nowhere or lost its links.
 - **`--prove` needs exactly `https://github.com/<owner>/<repo>`.** A link with more path (such as `/tree/main`) never earned a check mark in the app, and now fails the proof up front. Point `repository` at the repository itself.
@@ -754,7 +754,7 @@ order; the sequence that works:
    `Cargo.lock` move with it). The release CI refuses a tag that
    disagrees with the workspace version.
 3. Bump the caller pins to the new tag: the `@vX.Y.Z` and `orchard-ref` in this guide's caller example, in `templates/example-app/caller-workflow.yml`, and in the usage comment at the top of `.github/workflows/orchard-publish.yml`. Publishers copy these, so a stale pin keeps them on an old publisher.
-4. Run the gates in the container (`./scripts/build.sh fmt --all --check`, `./scripts/build.sh clippy --locked --workspace --all-targets -- -D warnings`, `./scripts/build.sh test --workspace --locked --all-targets`), then build the oci-archive and test it as a `flatpak install --user`.
+4. Run the gates in the container (`./scripts/build.sh fmt --all --check`, `./scripts/build.sh clippy --locked --workspace --all-targets -- -D warnings`, `./scripts/build.sh test --workspace --locked --all-targets`, `./scripts/build.sh exec python3 scripts/third-party-licenses.py --check`), then build the oci-archive and test it as a `flatpak install --user`.
 5. Commit, push `main`, then tag and push the tag: `release.yml`
    (native packages) and `self-publish.yml` (oci-archive, ghcr, NIP-82
    events) fire together. The tag freezes the manifest; edits after
