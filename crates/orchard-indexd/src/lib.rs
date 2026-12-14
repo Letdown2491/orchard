@@ -141,7 +141,22 @@ pub struct NostrCatalog {
     pub graph: Arc<Mutex<GraphStore>>,
     /// NIP-05 verdicts: an address is served only once it verified.
     pub nip05: Arc<nip05::Verifier>,
+    /// The last document built per platform. Every endpoint, `/v2`
+    /// included, used to project the whole feed per request; now the
+    /// feed and the verifier say when that is needed.
+    pub documents: DocumentCache,
 }
+
+/// Built documents keyed by platform, each with the feed generation and
+/// verifier state it was built from and when.
+#[derive(Default)]
+pub struct DocumentCache(
+    Mutex<std::collections::HashMap<String, (u64, u64, std::time::Instant, CatalogFile)>>,
+);
+
+/// How long a cached document may stand with nothing changed: a NIP-05
+/// verdict that lapses changes the document without any event.
+const DOCUMENT_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl NostrCatalog {
     /// Every key-and-address claim the documents carry, unverified:
@@ -176,12 +191,24 @@ impl CatalogDocument for NostrCatalog {
     }
 
     fn document_for(&self, platform: &str) -> CatalogFile {
-        let mut apps = self
+        let feed = self
             .feed
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .catalog_for(platform)
-            .apps;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let key = (feed.generation(), self.nip05.changes());
+        let mut cache = self
+            .documents
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((generation, changes, at, document)) = cache.get(platform)
+            && (*generation, *changes) == key
+            && at.elapsed() < DOCUMENT_TTL
+        {
+            return document.clone();
+        }
+        let mut apps = feed.catalog_for(platform).apps;
+        drop(feed);
         for base_app in &self.base.apps {
             if !apps.iter().any(|app| app.app_id == base_app.app_id) {
                 apps.push(base_app.clone());
@@ -197,7 +224,12 @@ impl CatalogDocument for NostrCatalog {
             let claimed = app.publisher.nip05.take();
             app.publisher.nip05 = self.verified_nip05(&app.publisher.pubkey, claimed);
         }
-        CatalogFile { version: 1, apps }
+        let document = CatalogFile { version: 1, apps };
+        cache.insert(
+            platform.to_string(),
+            (key.0, key.1, std::time::Instant::now(), document.clone()),
+        );
+        document
     }
 
     fn reviews(&self) -> orchard_core::ReviewsFile {
@@ -638,13 +670,14 @@ async fn index(
 ) -> Json<OciIndex> {
     // derive the entries from the live document so relay-published apps
     // show up without restarting
-    let needle = format!("/{arch}/");
+    // the catalog as that architecture sees it, like /index/static
+    let arch = orchard_core::oci::flatpak_arch(&arch).unwrap_or_default();
     let manifests = state
         .document
-        .document()
+        .document_for(&format!("linux-{arch}"))
         .apps
         .iter()
-        .filter(|app| app.flatpak_ref.contains(&needle))
+        .filter(|app| app.digest.is_some() && offered_as(app, arch))
         .map(|app| {
             IndexEntry::for_ref(
                 &app.flatpak_ref,
@@ -894,6 +927,13 @@ fn parse_registry_location(location: &str) -> Option<(String, String)> {
 /// The architectures a remote lists and proxies, whatever it runs on.
 const SERVED_ARCHES: [&str; 2] = ["x86_64", "aarch64"];
 
+/// Whether a row, as `arch` sees the catalog, is that architecture's
+/// build: its ref says so, and an untagged build (from before platform
+/// tags, when only x86_64 was published) is not passed off as another.
+fn offered_as(app: &orchard_core::CatalogApp, arch: &str) -> bool {
+    app.flatpak_ref.split('/').nth(2) == Some(arch) && (!app.untagged_build || arch == "x86_64")
+}
+
 /// GET /index/static: the live catalog as flatpak's OCI index, one
 /// image per (app, platform). Regenerated per request, so relay events
 /// appear without a restart; the ETag is the body's own digest.
@@ -928,7 +968,7 @@ async fn index_static(
             let Some(digest) = &app.digest else {
                 continue;
             };
-            if app.flatpak_ref.split('/').nth(2) != Some(arch) {
+            if !offered_as(app, arch) {
                 continue;
             }
             let Some((_host, repository)) = parse_registry_location(&app.location) else {
@@ -1404,6 +1444,7 @@ pub async fn serve(
         base: base.document(),
         feed,
         graph,
+        documents: DocumentCache::default(),
         nip05: Arc::new(nip05::Verifier::default()),
     });
     // NIP-05 checks run where addresses are shown, the hosted pages.
@@ -1674,6 +1715,7 @@ mod tests {
                 notes: None,
                 published_at: 0,
                 handed_over_from: Vec::new(),
+                untagged_build: false,
             }],
         }
     }
@@ -1821,6 +1863,20 @@ mod tests {
         server.abort();
     }
 
+    /// A build from before platform tags is x86_64's, whatever machine
+    /// the catalog was projected for.
+    #[test]
+    fn an_untagged_build_is_offered_as_x86_64_only() {
+        let mut app = sample_catalog().apps[0].clone();
+        app.flatpak_ref = "app/com.example.Hello/aarch64/stable".into();
+        assert!(offered_as(&app, "aarch64"));
+        app.untagged_build = true;
+        assert!(!offered_as(&app, "aarch64"));
+        app.flatpak_ref = "app/com.example.Hello/x86_64/stable".into();
+        assert!(offered_as(&app, "x86_64"));
+        assert!(!offered_as(&app, "aarch64"));
+    }
+
     #[test]
     fn registry_location_parses() {
         let (host, name) =
@@ -1842,6 +1898,7 @@ mod tests {
             base,
             feed: Arc::new(Mutex::new(orchard_nostr::Feed::default())),
             graph: Arc::new(Mutex::new(GraphStore::default())),
+            documents: DocumentCache::default(),
             nip05: Arc::new(nip05::Verifier::default()),
         };
         assert_eq!(

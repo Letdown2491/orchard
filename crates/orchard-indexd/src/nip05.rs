@@ -50,6 +50,9 @@ impl Verdict {
 #[derive(Debug, Default)]
 pub struct Verifier {
     verdicts: Mutex<HashMap<Claim, Verdict>>,
+    /// Bumped when a verdict changes what [`Self::verified`] answers,
+    /// so a cached document knows to rebuild.
+    changes: std::sync::atomic::AtomicU64,
 }
 
 impl Verifier {
@@ -92,7 +95,17 @@ impl Verifier {
             };
             verdicts.remove(&oldest);
         }
-        verdicts.insert(claim, Verdict { ok, at: now });
+        let previous = verdicts.insert(claim, Verdict { ok, at: now });
+        if previous.is_none_or(|before| before.ok != ok) {
+            self.changes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// See the field. A verdict that only expires doesn't bump it; the
+    /// document cache ages entries out on its own clock for that.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 

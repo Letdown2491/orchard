@@ -261,6 +261,12 @@ pub struct CatalogApp {
     /// real one; a reader trusts only a key it already knew.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handed_over_from: Vec<String>,
+    /// The chosen build carries no platform tag (an asset from before
+    /// tags existed). It installs where it can, but a per-architecture
+    /// index offers it only as x86_64, the one architecture published
+    /// then. Not part of the document.
+    #[serde(skip)]
+    pub untagged_build: bool,
 }
 
 /// Which half of the store an app came from, for badges and install routing.

@@ -621,6 +621,7 @@ mod tests {
             notes: None,
             published_at: 0,
             handed_over_from: Vec::new(),
+            untagged_build: false,
         };
         let page = list_page(&[app], Sort::Updated, 1);
         assert!(!page.contains("<script>alert(1)"));
@@ -655,6 +656,7 @@ mod tests {
             notes: None,
             published_at,
             handed_over_from: Vec::new(),
+            untagged_build: false,
         }
     }
 
@@ -862,6 +864,7 @@ mod tests {
             notes: None,
             published_at: 0,
             handed_over_from: Vec::new(),
+            untagged_build: false,
         };
         let page = detail_page("https://index.example.com", &app, &[], &[]);
         assert!(page.contains(

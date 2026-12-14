@@ -10768,6 +10768,7 @@ mod tests {
             notes: None,
             published_at,
             handed_over_from: Vec::new(),
+            untagged_build: false,
         }
     }
 
@@ -10902,6 +10903,7 @@ mod tests {
             notes: None,
             published_at: 0,
             handed_over_from: Vec::new(),
+            untagged_build: false,
         });
         let same = catalog_fingerprint(std::slice::from_ref(&app));
         assert_eq!(same, catalog_fingerprint(std::slice::from_ref(&app)));

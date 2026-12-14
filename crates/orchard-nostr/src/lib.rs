@@ -259,6 +259,11 @@ pub fn unix_millis() -> u64 {
 /// two publishers of one app id, and both rows survive.
 #[derive(Default)]
 pub struct Feed {
+    /// Changes whenever what the feed projects may have changed: a
+    /// retained event, a trim, a clear. Drawn from one process-wide
+    /// counter, so a cleared feed never repeats an earlier value and a
+    /// cached projection can't be mistaken for current.
+    generation: u64,
     /// Set on every retained event (and on clear) and taken by the
     /// cache writer: without a change, a writer tick costs one flag
     /// check, not a full-feed serialization under the lock.
@@ -302,9 +307,20 @@ impl Feed {
     /// follows on the writer's next tick.
     pub fn clear(&mut self) {
         *self = Self::default();
+        self.bump_generation();
         // the writer must rewrite the (now empty) file, or the disk
         // cache the next load reads restores everything just dropped
         self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// See the field: equal generations project the same catalog.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn bump_generation(&mut self) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.generation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Swap out the change flag: true when an event was retained (or
@@ -389,6 +405,7 @@ impl Feed {
     /// profiles nobody reads. Without this, memory and the disk cache
     /// grow with everything a relay ever saw, not with Orchard.
     pub fn trim(&mut self) {
+        self.bump_generation();
         // a release is projectable only under a listing signed by the
         // same author; a short tail of each app's versions keeps the
         // newest-release-has-no-asset-yet walk working across a
@@ -489,6 +506,7 @@ impl Feed {
             _ => Ok(false),
         };
         if matches!(retained, Ok(true)) {
+            self.bump_generation();
             let now = unix_millis();
             self.last_change
                 .store(now, std::sync::atomic::Ordering::Relaxed);
@@ -975,6 +993,7 @@ impl Feed {
                 // stay invisible, as before
                 continue;
             };
+            let untagged_build = asset.is_some_and(|asset| asset.platforms.is_empty());
             let (version, digest, location) = match asset {
                 Some(asset) => (
                     release.version.clone(),
@@ -1068,6 +1087,7 @@ impl Feed {
                 notes: (!release.event.content.is_empty()).then(|| release.event.content.clone()),
                 published_at,
                 handed_over_from: self.handed_over_from(app_id, author),
+                untagged_build,
             });
         }
         apps.sort_by(|a, b| a.app_id.cmp(&b.app_id));
@@ -1870,6 +1890,33 @@ mod tests {
             catalog.apps[0].publisher.pubkey,
             a.get_public_key().unwrap().to_string()
         );
+    }
+
+    /// The generation moves with anything that can change the
+    /// projection, and never repeats, even across a clear.
+    #[test]
+    fn the_generation_marks_every_change() {
+        let keys = demo_keys();
+        let listing = || {
+            signed(
+                &keys,
+                KIND_APP,
+                "",
+                vec![("d", "com.example.Hello"), ("f", "linux-x86_64")],
+            )
+        };
+        let mut feed = Feed::new();
+        let start = feed.generation();
+        let event = listing();
+        assert!(feed.absorb(event.clone()).unwrap());
+        let absorbed = feed.generation();
+        assert_ne!(absorbed, start);
+        // a duplicate changes nothing
+        assert!(!feed.absorb(event).unwrap());
+        assert_eq!(feed.generation(), absorbed);
+        feed.clear();
+        let cleared = feed.generation();
+        assert!(cleared != absorbed && cleared != start);
     }
 
     /// A far-future event would pin every reconnect's `since` past all
